@@ -1,13 +1,14 @@
 // src/presentation/components/FurnitureSystem.tsx
 import React, { useRef, useState, useEffect, useMemo } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
-import { useGLTF } from '@react-three/drei';
 import { useXRInputSourceState } from '@react-three/xr';
 import * as THREE from 'three';
+import { preloadGLTFModel, useGLTFModel } from '../utils/gltfLoader';
 import { useSimulationStore } from '../../application/store/useSimulationStore';
-import { addShelfCollider, supermarketFloorColliders, shelfColliders, worldColliders } from '../utils/colliders';
+import { addObjectColliders, addShelfCollider, supermarketFloorColliders, shelfColliders, worldColliders } from '../utils/colliders';
 import { MODELOS_3D } from '../../application/data/modelosUrls';
 import { SUPERMARKET_BOUNDS } from '../../application/data/supermarketBounds';
+import { CashRegister3D } from './CashRegister3D';
 
 interface PlacedFurniture {
   uid: string;
@@ -35,17 +36,23 @@ const FLOOR_Y = 0.081;
 const STORE_BOUNDS = SUPERMARKET_BOUNDS;
 
 const SpawningFurniture: React.FC<{ holdingData: any, onPlace: (pos: [number, number, number], rotation: [number, number, number]) => void, onCancel: () => void }> = ({ holdingData, onPlace, onCancel }) => {
-  const gltf = useGLTF(holdingData.model) as any;
+  const gltf = useGLTFModel(holdingData.model) as any;
   const scene = gltf.scene;
   const clone = useMemo(() => scene.clone(true), [scene]);
   
   const groupRef = useRef<THREE.Group>(null);
-  const { camera } = useThree();
+  const { camera, gl, scene: worldScene } = useThree();
   const rightController = useXRInputSourceState('controller', 'right');
-  const [isValidPos, setIsValidPos] = useState(true);
-  const isValidPosRef = useRef(true);
+  const [isValidPos, setIsValidPos] = useState(false);
+  const isValidPosRef = useRef(false);
   const rotationY = useRef(0);
   const rotationCooldown = useRef(0);
+  const placementPoint = useRef(new THREE.Vector3());
+  const raycaster = useRef(new THREE.Raycaster());
+  const surfaceMeshes = useRef<THREE.Mesh[]>([]);
+  const lastSurfaceScan = useRef(-1);
+  const modelBounds = useMemo(() => new THREE.Box3().setFromObject(clone), [clone]);
+  const modelCenter = useMemo(() => modelBounds.getCenter(new THREE.Vector3()), [modelBounds]);
 
   useEffect(() => {
     if (holdingData.color) {
@@ -60,52 +67,75 @@ const SpawningFurniture: React.FC<{ holdingData: any, onPlace: (pos: [number, nu
 
   useFrame(() => {
     if (!groupRef.current) return;
+
+    const elapsed = performance.now() / 1000;
+    if (elapsed - lastSurfaceScan.current >= 0.5) {
+      surfaceMeshes.current = [];
+      worldScene.traverse((object: THREE.Object3D) => {
+        if (!(object as THREE.Mesh).isMesh) return;
+        let ancestor: THREE.Object3D | null = object;
+        while (ancestor) {
+          if (ancestor.userData.furniturePreview) return;
+          ancestor = ancestor.parent;
+        }
+        const mesh = object as THREE.Mesh;
+        const bounds = new THREE.Box3().setFromObject(mesh);
+        if (
+          bounds.max.x < STORE_BOUNDS.minX || bounds.min.x > STORE_BOUNDS.maxX ||
+          bounds.max.z < STORE_BOUNDS.minZ || bounds.min.z > STORE_BOUNDS.maxZ ||
+          bounds.max.y < FLOOR_Y - 0.15 || bounds.min.y > 4
+        ) return;
+        surfaceMeshes.current.push(mesh);
+      });
+      lastSurfaceScan.current = elapsed;
+    }
     
-    const raycaster = new THREE.Raycaster();
-    const cameraDir = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion);
-    raycaster.set(camera.position, cameraDir);
-    
-    const plane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-    const target = new THREE.Vector3();
-    const hit = raycaster.ray.intersectPlane(plane, target);
+    const rayOrigin = new THREE.Vector3();
+    const rayDirection = new THREE.Vector3();
+    if (gl.xr.isPresenting && rightController?.object) {
+      rightController.object.getWorldPosition(rayOrigin);
+      rightController.object.getWorldDirection(rayDirection).negate();
+    } else {
+      camera.getWorldPosition(rayOrigin);
+      camera.getWorldDirection(rayDirection);
+    }
+    raycaster.current.set(rayOrigin, rayDirection);
+    raycaster.current.far = 8;
+    const hit = raycaster.current.intersectObjects(surfaceMeshes.current, false).find((intersection) => {
+      if (!intersection.face) return false;
+      const normal = intersection.face.normal.clone().applyNormalMatrix(
+        new THREE.Matrix3().getNormalMatrix(intersection.object.matrixWorld),
+      );
+      return normal.y > 0.55;
+    });
 
     if (!hit) {
-      target.copy(camera.position).add(cameraDir.multiplyScalar(2));
-      target.y = 0;
+      if (isValidPosRef.current) {
+        isValidPosRef.current = false;
+        setIsValidPos(false);
+      }
+      return;
     }
 
-    if (target) {
-      rotationCooldown.current -= 1 / 60;
+    placementPoint.current.copy(hit.point);
+    groupRef.current.parent?.worldToLocal(placementPoint.current);
+    rotationCooldown.current -= 1 / 60;
       const stick = rightController?.gamepad?.['xr-standard-thumbstick'];
       if (stick && Math.abs(stick.xAxis ?? 0) > 0.65 && rotationCooldown.current <= 0) {
         rotationY.current += Math.sign(stick.xAxis ?? 0) * Math.PI / 8;
         rotationCooldown.current = 0.25;
       }
-      const distance = camera.position.distanceTo(target);
-      if (distance > 5) {
-        target.copy(camera.position).add(cameraDir.multiplyScalar(5));
-        target.y = 0;
-      }
-      
-      groupRef.current.position.set(target.x, 0, target.z);
+
+      groupRef.current.position.copy(placementPoint.current);
       groupRef.current.rotation.y = rotationY.current;
 
-      groupRef.current.updateMatrixWorld(true);
-      const furnitureBox = new THREE.Box3().setFromObject(groupRef.current);
-      const supportY = supermarketFloorColliders
-        .filter((collider) =>
-          collider.max.x > furnitureBox.min.x && collider.min.x < furnitureBox.max.x &&
-          collider.max.z > furnitureBox.min.z && collider.min.z < furnitureBox.max.z
-        )
-        .reduce((highest, collider) => Math.max(highest, collider.max.y), FLOOR_Y);
-      groupRef.current.position.y += supportY - furnitureBox.min.y + 0.001;
       groupRef.current.updateMatrixWorld(true);
       const placedBox = new THREE.Box3().setFromObject(groupRef.current);
       const insideStore =
         placedBox.min.x >= STORE_BOUNDS.minX && placedBox.max.x <= STORE_BOUNDS.maxX &&
         placedBox.min.z >= STORE_BOUNDS.minZ && placedBox.max.z <= STORE_BOUNDS.maxZ;
       let collision = !insideStore;
-      for (const collider of worldColliders) {
+      for (const collider of [...worldColliders, ...shelfColliders]) {
         const isFloor = supermarketFloorColliders.includes(collider) || collider.max.y <= FLOOR_Y + 0.01;
         if (insideStore && !isFloor && placedBox.intersectsBox(collider)) {
           collision = true;
@@ -117,22 +147,32 @@ const SpawningFurniture: React.FC<{ holdingData: any, onPlace: (pos: [number, nu
         isValidPosRef.current = nextIsValid;
         setIsValidPos(nextIsValid);
       }
-    }
   });
 
   useEffect(() => {
     const handleMouseClick = (e: MouseEvent) => {
-      if (e.button === 0 && isValidPos && groupRef.current) {
+      const target = e.target;
+      if (e.button === 0 && target instanceof Node && gl.domElement.contains(target) && isValidPosRef.current && groupRef.current) {
         onPlace(
           [groupRef.current.position.x, groupRef.current.position.y, groupRef.current.position.z],
           [0, groupRef.current.rotation.y, 0],
         );
       }
     };
+    const placePreview = () => {
+      if (!isValidPosRef.current || !groupRef.current) return;
+      onPlace(
+        [groupRef.current.position.x, groupRef.current.position.y, groupRef.current.position.z],
+        [0, groupRef.current.rotation.y, 0],
+      );
+    };
+    const handleFurniturePlacement = () => placePreview();
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key.toLowerCase() === 'q') onCancel();
       if (e.key.toLowerCase() === 'r') rotationY.current += Math.PI / 8;
-      if (e.key === 'Enter' && isValidPos && groupRef.current) {
+      if ((e.code === 'KeyE' || e.key === 'Enter') && isValidPosRef.current && groupRef.current) {
+        e.preventDefault();
+        e.stopImmediatePropagation();
         onPlace(
           [groupRef.current.position.x, groupRef.current.position.y, groupRef.current.position.z],
           [0, groupRef.current.rotation.y, 0],
@@ -140,33 +180,75 @@ const SpawningFurniture: React.FC<{ holdingData: any, onPlace: (pos: [number, nu
       }
     };
 
-    window.addEventListener('mousedown', handleMouseClick);
+    window.addEventListener('pointerdown', handleMouseClick, true);
     window.addEventListener('keydown', handleKeyDown);
+    window.addEventListener('vr-place-furniture', handleFurniturePlacement);
     return () => {
-      window.removeEventListener('mousedown', handleMouseClick);
+      window.removeEventListener('pointerdown', handleMouseClick, true);
       window.removeEventListener('keydown', handleKeyDown);
+      window.removeEventListener('vr-place-furniture', handleFurniturePlacement);
     };
-  }, [isValidPos, onPlace, onCancel]);
+  }, [gl, onPlace, onCancel]);
 
   const config = getModelConfig(holdingData.model);
   const modelScale = useMemo(() => getModelScale(clone, config.desiredHeight), [clone, config.desiredHeight]);
+  const normalizedOffset = useMemo(() => new THREE.Vector3(
+    -modelCenter.x * modelScale,
+    -modelBounds.min.y * modelScale,
+    -modelCenter.z * modelScale,
+  ), [modelBounds.min.y, modelCenter, modelScale]);
 
   return (
-    <group ref={groupRef}>
-      <group scale={modelScale} position={[0, config.yOffset, 0]}>
+    <group
+      ref={(group) => {
+        groupRef.current = group;
+        if (group) group.userData.furniturePreview = true;
+      }}
+      onClick={(event) => {
+        if (!gl.xr.isPresenting) return;
+        event.stopPropagation();
+        if (!isValidPosRef.current || !groupRef.current) return;
+        onPlace(
+          [groupRef.current.position.x, groupRef.current.position.y, groupRef.current.position.z],
+          [0, groupRef.current.rotation.y, 0],
+        );
+      }}
+    >
+      <group scale={modelScale} position={normalizedOffset}>
         <primitive object={clone} />
       </group>
+      <mesh position={[0, modelBounds.getSize(new THREE.Vector3()).y * modelScale / 2, 0]}>
+        <boxGeometry args={[
+          modelBounds.getSize(new THREE.Vector3()).x * modelScale,
+          modelBounds.getSize(new THREE.Vector3()).y * modelScale,
+          modelBounds.getSize(new THREE.Vector3()).z * modelScale,
+        ]} />
+        <meshBasicMaterial color={isValidPos ? '#22c55e' : '#ef4444'} wireframe transparent opacity={0.72} />
+      </mesh>
+      <mesh position={[0, 0.015, 0]} rotation={[-Math.PI / 2, 0, 0]}>
+        <ringGeometry args={[0.035, 0.055, 24]} />
+        <meshBasicMaterial color={isValidPos ? '#22c55e' : '#ef4444'} side={THREE.DoubleSide} />
+      </mesh>
     </group>
   );
 };
 
 const PlacedItem: React.FC<{ data: PlacedFurniture, onPickUp: (uid: string) => void }> = ({ data, onPickUp }) => {
-  const gltf = useGLTF(data.model) as any;
+  const gltf = useGLTFModel(data.model) as any;
   const scene = gltf.scene;
   const clone = useMemo(() => scene.clone(true), [scene]);
   const groupRef = useRef<THREE.Group>(null);
   const heldProduct = useSimulationStore((state) => state.heldProduct);
   const dropProduct = useSimulationStore((state) => state.dropProduct);
+  const config = getModelConfig(data.model);
+  const modelScale = useMemo(() => getModelScale(clone, config.desiredHeight), [clone, config.desiredHeight]);
+  const modelBounds = useMemo(() => new THREE.Box3().setFromObject(clone), [clone]);
+  const modelCenter = useMemo(() => modelBounds.getCenter(new THREE.Vector3()), [modelBounds]);
+  const normalizedOffset = useMemo(() => new THREE.Vector3(
+    -modelCenter.x * modelScale,
+    -modelBounds.min.y * modelScale,
+    -modelCenter.z * modelScale,
+  ), [modelBounds.min.y, modelCenter, modelScale]);
   
   useEffect(() => {
     if (data.color) {
@@ -180,22 +262,25 @@ const PlacedItem: React.FC<{ data: PlacedFurniture, onPickUp: (uid: string) => v
     
     if (!groupRef.current) return;
     groupRef.current.updateMatrixWorld(true);
-    const box = new THREE.Box3().setFromObject(groupRef.current);
-    worldColliders.push(box);
+    const colliders = addObjectColliders(groupRef.current);
     const isShelf = data.catalogId.toLowerCase().includes('estante');
-    const shelfBox = isShelf ? addShelfCollider(groupRef.current) : null;
+    const shelfBoxes: THREE.Box3[] = [];
+    if (isShelf) {
+      groupRef.current.traverse((child) => {
+        if ((child as THREE.Mesh).isMesh) shelfBoxes.push(addShelfCollider(child));
+      });
+    }
     return () => {
-      const idx = worldColliders.indexOf(box);
-      if(idx > -1) worldColliders.splice(idx, 1);
-      if (shelfBox) {
+      colliders.forEach((collider) => {
+        const idx = worldColliders.indexOf(collider);
+        if (idx > -1) worldColliders.splice(idx, 1);
+      });
+      shelfBoxes.forEach((shelfBox) => {
         const shelfIndex = shelfColliders.indexOf(shelfBox);
         if (shelfIndex > -1) shelfColliders.splice(shelfIndex, 1);
-      }
+      });
     }
   }, [clone, data.color, data.position]);
-
-  const config = getModelConfig(data.model);
-  const modelScale = useMemo(() => getModelScale(clone, config.desiredHeight), [clone, config.desiredHeight]);
 
   return (
     <group
@@ -214,9 +299,10 @@ const PlacedItem: React.FC<{ data: PlacedFurniture, onPickUp: (uid: string) => v
       onPointerOver={() => document.body.style.cursor = 'pointer'}
       onPointerOut={() => document.body.style.cursor = 'auto'}
     >
-      <group scale={modelScale} position={[0, config.yOffset, 0]}>
+      <group scale={modelScale} position={normalizedOffset}>
         <primitive object={clone} />
       </group>
+      {data.catalogId.toLowerCase().includes('caja') && <CashRegister3D />}
     </group>
   );
 };
@@ -283,5 +369,5 @@ export const FurnitureSystem: React.FC = () => {
 
 export default FurnitureSystem;
 
-useGLTF.preload(MODELOS_3D.mesaCajaRegistradora);
-useGLTF.preload(MODELOS_3D.estanteIndividual);
+preloadGLTFModel(MODELOS_3D.mesaCajaRegistradora);
+preloadGLTFModel(MODELOS_3D.estanteIndividual);

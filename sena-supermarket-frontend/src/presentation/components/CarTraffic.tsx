@@ -1,18 +1,16 @@
 // src/presentation/components/CarTraffic.tsx
-import React, { useRef, useMemo, Suspense } from 'react';
+import React, { useRef, useMemo, Suspense, useState } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
-import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import { CarModel } from './CarModel';
 import { MODELOS_3D } from '../../application/data/modelosUrls';
+import { vehicleColliders } from '../utils/colliders';
 
 const CAR_MODELS = {
   carro1: MODELOS_3D.carro2021,
   carro2: MODELOS_3D.carro2023,
   carro3: MODELOS_3D.carro2025,
 };
-
-Object.values(CAR_MODELS).forEach((path) => useGLTF.preload(path));
 
 interface VehicleData {
   id: number;
@@ -26,6 +24,7 @@ interface VehicleData {
 interface MovingVehicleProps extends VehicleData {
   allVehiclesRef: React.MutableRefObject<Map<number, THREE.Group>>;
   onPlayerHit?: (damage: number) => void;
+  xrOriginRef?: React.RefObject<THREE.Group | null>;
 }
 
 function MovingVehicle({
@@ -37,11 +36,15 @@ function MovingVehicle({
   modelPath,
   allVehiclesRef,
   onPlayerHit,
+  xrOriginRef,
 }: MovingVehicleProps) {
   const ref = useRef<THREE.Group>(null!);
-  const { camera } = useThree();
+  const { camera, gl } = useThree();
   const currentSpeed = useRef(speed);
   const lastHitTime = useRef(0);
+  const colliderRef = useRef(new THREE.Box3());
+  const modelCheckTimer = useRef(0);
+  const [isNearPlayer, setIsNearPlayer] = useState(false);
 
   const setRef = (node: THREE.Group | null) => {
     ref.current = node!;
@@ -86,22 +89,55 @@ function MovingVehicle({
 
     ref.current.position.z += currentSpeed.current * direction * delta;
 
+    ref.current.updateMatrixWorld(true);
+    const carBounds = new THREE.Box3().setFromObject(ref.current);
+    // Mantiene una zona de colision estable aunque el modelo GLB tarde en cargar.
+    if (carBounds.isEmpty()) {
+      carBounds.setFromCenterAndSize(
+        new THREE.Vector3(ref.current.position.x, 0.9, ref.current.position.z),
+        new THREE.Vector3(2.4, 1.8, 4.8),
+      );
+    } else {
+      carBounds.expandByScalar(0.12);
+    }
+    colliderRef.current.copy(carBounds);
+    if (!vehicleColliders.includes(colliderRef.current)) vehicleColliders.push(colliderRef.current);
+
     if (direction === -1 && ref.current.position.z < -80) {
       ref.current.position.z += 150;
     } else if (direction === 1 && ref.current.position.z > 80) {
       ref.current.position.z -= 150;
     }
 
-    const dx = camera.position.x - ref.current.position.x;
-    const dz = camera.position.z - ref.current.position.z;
+    if (!isNearPlayer) {
+      modelCheckTimer.current += delta;
+      if (modelCheckTimer.current >= 0.5) {
+        modelCheckTimer.current = 0;
+        const distanceX = camera.position.x - ref.current.position.x;
+        const distanceZ = camera.position.z - ref.current.position.z;
+        if (distanceX * distanceX + distanceZ * distanceZ <= 35 * 35) {
+          setIsNearPlayer(true);
+        }
+      }
+    }
+
+    const playerPosition = new THREE.Vector3();
+    camera.getWorldPosition(playerPosition);
+    const dx = playerPosition.x - ref.current.position.x;
+    const dz = playerPosition.z - ref.current.position.z;
     const distance = Math.sqrt(dx * dx + dz * dz);
 
     if (distance < 2.5) {
       const now = state.clock.getElapsedTime();
       if (now - lastHitTime.current > 0.8) {
         lastHitTime.current = now;
-        const pushSide = camera.position.x >= 0 ? 4.5 : -4.5;
-        camera.position.x = pushSide;
+        const pushDirection = playerPosition.x >= ref.current.position.x ? 1 : -1;
+        const pushDistance = 1.15;
+        if (gl.xr.isPresenting && xrOriginRef?.current) {
+          xrOriginRef.current.position.x += pushDirection * pushDistance;
+        } else {
+          camera.position.x += pushDirection * pushDistance;
+        }
 
         if (onPlayerHit) {
           onPlayerHit(35);
@@ -110,22 +146,30 @@ function MovingVehicle({
     }
   });
 
+  React.useEffect(() => () => {
+    const index = vehicleColliders.indexOf(colliderRef.current);
+    if (index >= 0) vehicleColliders.splice(index, 1);
+  }, []);
+
   const rotationY = direction === -1 ? Math.PI : 0;
 
   return (
     <group ref={setRef} position={[laneX, 0, initialZ]} rotation={[0, rotationY, 0]}>
-      <Suspense fallback={null}>
-        <CarModel modelPath={modelPath} />
-      </Suspense>
+      {isNearPlayer && (
+        <Suspense fallback={null}>
+          <CarModel modelPath={modelPath} />
+        </Suspense>
+      )}
     </group>
   );
 }
 
 interface CarTrafficProps {
   onPlayerHit?: (damage: number) => void;
+  xrOriginRef?: React.RefObject<THREE.Group | null>;
 }
 
-export const CarTraffic: React.FC<CarTrafficProps> = ({ onPlayerHit }) => {
+export const CarTraffic: React.FC<CarTrafficProps> = ({ onPlayerHit, xrOriginRef }) => {
   const allVehiclesRef = useRef<Map<number, THREE.Group>>(new Map());
   const SPEED = 14;
 
@@ -146,6 +190,7 @@ export const CarTraffic: React.FC<CarTrafficProps> = ({ onPlayerHit }) => {
           {...v}
           allVehiclesRef={allVehiclesRef}
           onPlayerHit={onPlayerHit}
+          xrOriginRef={xrOriginRef}
         />
       ))}
     </group>

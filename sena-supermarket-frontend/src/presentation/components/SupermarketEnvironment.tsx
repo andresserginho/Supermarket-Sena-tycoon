@@ -1,11 +1,13 @@
 // src/presentation/components/SupermarketEnvironment.tsx
-import React, { Suspense, useEffect, useRef } from 'react';
-import { useGLTF } from '@react-three/drei';
+import React, { Suspense, useEffect, useRef, useState } from 'react';
 import * as THREE from 'three';
+import { useFrame, useThree } from '@react-three/fiber';
+import { useGLTFModel } from '../utils/gltfLoader';
 import { CarTraffic } from './CarTraffic';
 import { SupermarketExpansions } from './SupermarketExpansions';
 import { SupermarketStructure } from './SupermarketStructure';
-import { addColliderFromMesh, addGroundCollider, clearColliders } from '../utils/colliders';
+import DefaultCashRegister from './DefaultCashRegister';
+import { addColliderFromMesh, addGroundCollider, clearColliders, worldColliders } from '../utils/colliders';
 import { MODELOS_3D } from '../../application/data/modelosUrls';
 
 const SUPERMARKET_CONFIG = {
@@ -26,10 +28,8 @@ const BUILDING_MODELS = {
   cafe: MODELOS_3D.tienda3,
 };
 
-Object.values(BUILDING_MODELS).forEach((path) => useGLTF.preload(path));
-
 // Componente para registrar el andén/acera en worldColliders
-function Sidewalk({ position, args }: { position: [number, number, number]; args: [number, number] }) {
+function Sidewalk({ position, args, color = '#cbd5e1' }: { position: [number, number, number]; args: [number, number]; color?: string }) {
   const meshRef = useRef<THREE.Mesh>(null);
 
   useEffect(() => {
@@ -42,13 +42,13 @@ function Sidewalk({ position, args }: { position: [number, number, number]; args
   return (
     <mesh ref={meshRef} position={position} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
       <planeGeometry args={args} />
-      <meshStandardMaterial color="#cbd5e1" roughness={0.6} />
+      <meshStandardMaterial color={color} roughness={0.6} />
     </mesh>
   );
 }
 
 function ExternalBuilding({ modelPath, position, scale = 1, rotationY = 0 }: { modelPath: string; position: [number, number, number]; scale?: number; rotationY?: number }) {
-  const { scene } = useGLTF(modelPath);
+  const { scene } = useGLTFModel(modelPath);
 
   useEffect(() => {
     const clonedScene = scene.clone();
@@ -57,11 +57,23 @@ function ExternalBuilding({ modelPath, position, scale = 1, rotationY = 0 }: { m
     clonedScene.rotation.set(0, rotationY, 0);
     clonedScene.updateMatrixWorld(true);
 
+    // Una caja por cada malla visible conserva la forma real del GLB sin paredes auxiliares.
+    const colliders: THREE.Box3[] = [];
     clonedScene.traverse((child: any) => {
-      if (child.isMesh) {
-        addColliderFromMesh(child);
+      if (!child.isMesh) return;
+      const collider = new THREE.Box3().setFromObject(child);
+      if (!collider.isEmpty()) {
+        colliders.push(collider);
+        worldColliders.push(collider);
       }
     });
+
+    return () => {
+      colliders.forEach((collider) => {
+        const index = worldColliders.indexOf(collider);
+        if (index >= 0) worldColliders.splice(index, 1);
+      });
+    };
   }, [scene, position, scale, rotationY]);
 
   return (
@@ -74,14 +86,44 @@ function ExternalBuilding({ modelPath, position, scale = 1, rotationY = 0 }: { m
   );
 }
 
+function NearbyBuilding({ modelPath, position, scale = 1, rotationY = 0 }: { modelPath: string; position: [number, number, number]; scale?: number; rotationY?: number }) {
+  const camera = useThree((state) => state.camera);
+  const [isNearby, setIsNearby] = useState(false);
+  const checkTimer = useRef(0);
+  const cameraPosition = useRef(new THREE.Vector3());
+
+  useFrame((_, delta) => {
+    if (isNearby) return;
+    checkTimer.current += delta;
+    if (checkTimer.current < 0.5) return;
+
+    checkTimer.current = 0;
+    camera.getWorldPosition(cameraPosition.current);
+    const distanceX = cameraPosition.current.x - position[0];
+    const distanceZ = cameraPosition.current.z - position[2];
+    if (distanceX * distanceX + distanceZ * distanceZ <= 50 * 50) {
+      setIsNearby(true);
+    }
+  });
+
+  if (!isNearby) return null;
+  return (
+    <Suspense fallback={null}>
+      <ExternalBuilding modelPath={modelPath} position={position} scale={scale} rotationY={rotationY} />
+    </Suspense>
+  );
+}
+
 interface SupermarketEnvironmentProps {
   level?: number;
   onPlayerHit?: (damage: number) => void;
+  xrOriginRef?: React.RefObject<THREE.Group | null>;
 }
 
 export const SupermarketEnvironment: React.FC<SupermarketEnvironmentProps> = ({ 
   level = 1, 
-  onPlayerHit 
+  onPlayerHit,
+  xrOriginRef,
 }) => {
   useEffect(() => {
     return () => {
@@ -117,10 +159,7 @@ export const SupermarketEnvironment: React.FC<SupermarketEnvironmentProps> = ({
   return (
     <group>
       {/* Carretera Principal */}
-      <mesh position={[0, 0.05, 0]} rotation={[-Math.PI / 2, 0, 0]} receiveShadow>
-        <planeGeometry args={[10, 180]} />
-        <meshStandardMaterial color="#1e293b" roughness={0.8} />
-      </mesh>
+      <Sidewalk position={[0, 0.05, 0]} args={[10, 180]} color="#1e293b" />
 
       {/* Líneas de carretera */}
       <mesh position={[-0.1, 0.06, 0]} rotation={[-Math.PI / 2, 0, 0]}>
@@ -146,20 +185,28 @@ export const SupermarketEnvironment: React.FC<SupermarketEnvironmentProps> = ({
       <Sidewalk position={[-14.90, 0.08, 0]} args={[20, 180]} />
       <Sidewalk position={[15.85, 0.08, 4]} args={[22, 180]} />
 
-      <SupermarketStructure 
-        position={position} 
-        unlockedZones={1} 
-      />
+      <SupermarketStructure position={position} />
+      <DefaultCashRegister />
 
       <Suspense fallback={null}>
         {buildingsData.map((b, index) => (
-          <ExternalBuilding 
-            key={index}
-            modelPath={b.model} 
-            position={[b.x, b.y, b.z]} 
-            scale={b.scale} 
-            rotationY={b.rotY} 
-          />
+          b.model === BUILDING_MODELS.cafe ? (
+            <NearbyBuilding
+              key={index}
+              modelPath={b.model}
+              position={[b.x, b.y, b.z]}
+              scale={b.scale}
+              rotationY={b.rotY}
+            />
+          ) : (
+            <ExternalBuilding
+              key={index}
+              modelPath={b.model}
+              position={[b.x, b.y, b.z]}
+              scale={b.scale}
+              rotationY={b.rotY}
+            />
+          )
         ))}
       </Suspense>
 
@@ -177,7 +224,7 @@ export const SupermarketEnvironment: React.FC<SupermarketEnvironmentProps> = ({
         </mesh>
       </group>
 
-      <CarTraffic onPlayerHit={onPlayerHit} />
+      <CarTraffic onPlayerHit={onPlayerHit} xrOriginRef={xrOriginRef} />
       <SupermarketExpansions level={level} />
     </group>
   );

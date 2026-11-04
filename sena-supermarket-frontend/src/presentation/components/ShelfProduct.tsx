@@ -1,6 +1,6 @@
 // src/presentation/components/ShelfProduct.tsx
 import React, { useMemo, useRef, useState } from 'react';
-import { useGLTF } from '@react-three/drei';
+import { useGLTFModel } from '../utils/gltfLoader';
 import type { Product } from '../../domain/entities/Product';
 import { ProductInteractable } from '../../domain/entities/ProductInteractable';
 import { useRegisterInteractable } from '../hooks/useRegisterInteractable';
@@ -18,7 +18,7 @@ export const ShelfProduct: React.FC<ShelfProductProps> = ({ product, position })
   const addToCart = useSimulationStore((s) => s.addToCart);
 
   // Cargamos el modelo del estante individual o el producto si aplica
-  const { scene } = useGLTF(MODELOS_3D.estanteIndividual);
+  const { scene } = useGLTFModel(MODELOS_3D.estanteIndividual);
 
   const interactable = useMemo(
     () =>

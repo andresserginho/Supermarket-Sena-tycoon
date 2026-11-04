@@ -1,13 +1,15 @@
-import { useEffect, useState } from 'react';
+import { lazy, Suspense, useEffect, useState } from 'react';
 import { useProgress } from '@react-three/drei';
 import { GameLauncher, type GameUser } from './presentation/components/GameLauncher';
 import { InstructorProgressPanel } from './presentation/components/InstructorProgressPanel';
-import { SupermarketScene } from './presentation/scenes/SupermarketScene';
 import { useSimulationStore } from './application/store/useSimulationStore';
 import { API_URL, getProgress, saveProgress } from './infrastructure/api/progressApi';
 
 const AUTOSAVE_INTERVAL_MS = 15000;
 const MIN_PROGRESS_LOADING_MS = 5000;
+const SupermarketScene = lazy(() =>
+  import('./presentation/scenes/SupermarketScene').then(({ SupermarketScene: Scene }) => ({ default: Scene })),
+);
 
 export default function App() {
   const [currentUser, setCurrentUser] = useState<GameUser | null>(() => {
@@ -130,8 +132,10 @@ export default function App() {
   // 3. Cargar HUD e interfaz junto con la escena del supermercado
   return (
     <div className="w-screen h-screen relative bg-slate-950 overflow-hidden select-none">
-      <SupermarketScene />
-      {loadingGame && <GameResourceLoading onReady={() => setLoadingGame(false)} />}
+      <Suspense fallback={null}>
+        <SupermarketScene />
+      </Suspense>
+      {loadingGame && currentUser.role !== 'admin' && <GameResourceLoading onReady={() => setLoadingGame(false)} />}
     </div>
   );
 }

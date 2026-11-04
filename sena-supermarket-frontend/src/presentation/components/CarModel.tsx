@@ -1,9 +1,6 @@
 import React, { useMemo, Component, type ReactNode } from 'react';
-import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
-
-// Soporte para archivos .glb comprimidos con Draco desde Blender
-useGLTF.setDecoderPath('https://www.gstatic.com/draco/v1/decoders/');
+import { useGLTFModel } from '../utils/gltfLoader';
 
 interface CarModelProps {
   modelPath: string;
@@ -12,7 +9,7 @@ interface CarModelProps {
 }
 
 function GLTFVehicle({ modelPath, targetLength = 4.2, rotationOffset = 0 }: CarModelProps) {
-  const { scene } = useGLTF(modelPath);
+  const { scene } = useGLTFModel(modelPath);
 
   const centeredAndScaledScene = useMemo(() => {
     if (!scene) return null;

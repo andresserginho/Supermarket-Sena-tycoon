@@ -1,5 +1,4 @@
 import { useState, useEffect } from 'react';
-import { useProgress } from '@react-three/drei';
 import { ArrowRight, Eye, EyeOff, KeyRound, LogIn, ShieldCheck, UserPlus, Users, X } from 'lucide-react';
 
 export interface GameUser {
@@ -45,8 +44,6 @@ async function request<T>(path: string, body: unknown): Promise<T> {
 }
 
 export function GameLauncher({ onStartGame }: GameLauncherProps) {
-  const { progress } = useProgress();
-
   const [mode, setModeState] = useState<Mode>('apprentice');
   const [isRegister, setIsRegister] = useState(true);
 
@@ -168,8 +165,6 @@ export function GameLauncher({ onStartGame }: GameLauncherProps) {
     }
   };
 
-  const loaded = progress >= 100 || progress === 0;
-
   return (
     <main className="launcher">
       {/* SECCIÓN LATERAL DE CÁRGA Y MARCA */}
@@ -185,14 +180,6 @@ export function GameLauncher({ onStartGame }: GameLauncherProps) {
           Construye. Administra. Expande.<br />
           Tu imperio empieza aquí.
         </p>
-        <div className="loading">
-          <span>CARGANDO RECURSOS...</span>
-          <b>{Math.round(progress)}%</b>
-          <div>
-            <i style={{ width: `${Math.max(progress, 5)}%` }} />
-          </div>
-          <small>Edificios, texturas, modelos 3D, personajes, audio...</small>
-        </div>
       </section>
 
       {/* PANEL DERECHO DE ACCESO */}
@@ -361,7 +348,7 @@ export function GameLauncher({ onStartGame }: GameLauncherProps) {
 
               {error && <p className="form-error">{error}</p>}
 
-              <button className="primary" disabled={!loaded || busy}>
+              <button className="primary" disabled={busy}>
                 {busy
                   ? 'CONECTANDO...'
                   : mode === 'instructor'

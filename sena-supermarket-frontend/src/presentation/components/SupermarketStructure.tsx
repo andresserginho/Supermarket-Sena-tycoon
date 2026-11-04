@@ -1,17 +1,13 @@
 // src/presentation/components/SupermarketStructure.tsx
 import React, { useEffect, useMemo, useRef } from 'react';
-import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
-import { addObjectColliders, addShelfCollider, npcObstacleColliders, supermarketFloorColliders, shelfColliders, worldColliders } from '../utils/colliders';
+import { useGLTFModel } from '../utils/gltfLoader';
+import { addObjectColliders, addShelfCollider, supermarketFloorColliders, shelfColliders, worldColliders } from '../utils/colliders';
 import { MODELOS_3D } from '../../application/data/modelosUrls';
 import { setSupermarketBounds } from '../../application/data/supermarketBounds';
 
 const MODEL_PATHS = {
   supermarket: MODELOS_3D.supermercado,
-  floor: MODELOS_3D.pisoMETA,
-  wallBack: MODELOS_3D.wallBack14m,
-  wallSide: MODELOS_3D.wallSide10mA,
-  entrance: MODELOS_3D.entradasuper,
 };
 
 const SUPERMARKET_MODEL_POSITION: [number, number, number] = [9, 0.081, 16];
@@ -21,7 +17,6 @@ const SUPERMARKET_MODEL_SCALE = 0.5;
 
 interface SupermarketStructureProps {
   position: [number, number, number];
-  unlockedZones?: number;
 }
 
 // Componente inteligente: Renderiza el GLB y crea la colisión física unida a él
@@ -38,7 +33,7 @@ function StructurePart({
   scale?: number;
   isWall?: boolean;
 }) {
-  const { scene } = useGLTF(modelUrl);
+  const { scene } = useGLTFModel(modelUrl);
   const groupRef = useRef<THREE.Group>(null);
 
   const cloned = useMemo(() => {
@@ -69,7 +64,6 @@ function StructurePart({
           addShelfCollider(child);
         }
         const box = new THREE.Box3().setFromObject(child);
-        if (!box.isEmpty() && box.max.y > 0.3) npcObstacleColliders.push(box);
         if (box.isEmpty() || box.max.y > 1.5) return;
         const floorBox = box.clone();
         floorBox.min.y = floorBox.max.y - 0.06;
@@ -92,8 +86,6 @@ function StructurePart({
       });
       structureGroup.traverse((child) => {
         const nodeName = child.name.toLowerCase();
-        const obstacleBox = npcObstacleColliders.find((candidate) => candidate.equals(new THREE.Box3().setFromObject(child)));
-        if (obstacleBox) npcObstacleColliders.splice(npcObstacleColliders.indexOf(obstacleBox), 1);
         if (nodeName.includes('shelf') || nodeName.includes('estante') || nodeName.includes('estanter')) {
           const shelfBox = shelfColliders.find((candidate) => candidate.equals(new THREE.Box3().setFromObject(child)));
           if (shelfBox) shelfColliders.splice(shelfColliders.indexOf(shelfBox), 1);
@@ -109,10 +101,7 @@ function StructurePart({
   );
 }
 
-export const SupermarketStructure: React.FC<SupermarketStructureProps> = ({ 
-  position, 
-  unlockedZones = 1 
-}) => {
+export const SupermarketStructure: React.FC<SupermarketStructureProps> = ({ position }) => {
   return (
     <group position={position}>
       <StructurePart
@@ -135,24 +124,6 @@ export const SupermarketStructure: React.FC<SupermarketStructureProps> = ({
       <pointLight position={[5, 4, 28]} intensity={9} distance={9} color="#fff1cf" />
       <pointLight position={[13, 4, 28]} intensity={9} distance={9} color="#fff1cf" />
 
-      {/* Estructura provisional desactivada mientras se ajusta SUPERMERCADO.glb. */}
-      {false && Array.from({ length: unlockedZones }).map((_, i) => {
-        const zOffset = -i * 10;
-        const isLast = i === unlockedZones - 1;
-
-        return (
-          <group key={`zone-${i}`} position={[0, 0, zOffset]}>
-            <StructurePart modelUrl={MODEL_PATHS.floor} />
-            <StructurePart modelUrl={MODEL_PATHS.floor} position={[0, 3.30, 0]} />
-            
-            <StructurePart modelUrl={MODEL_PATHS.wallSide} isWall />
-            <StructurePart modelUrl={MODEL_PATHS.wallBack} position={[0, 0, 10]} isWall />
-            <StructurePart modelUrl={MODEL_PATHS.wallBack} position={[0, 0, 0]} />
-
-            {isLast && <StructurePart modelUrl={MODEL_PATHS.entrance} />}
-          </group>
-        );
-      })}
     </group>
   );
 };

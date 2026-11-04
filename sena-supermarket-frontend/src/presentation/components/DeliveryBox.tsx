@@ -513,14 +513,37 @@ export const DeliveryBoxes: React.FC = () => {
       }
       if (pointerReleased) pointerStartedWithHeldObject.current = false;
     };
+    const releaseHeldObjectFromVR = () => {
+      const state = useSimulationStore.getState() as any;
+      const currentHeldBox = state.heldBox || state.heldItem;
+      const currentHeldProduct = state.heldProduct;
+      const currentDropBox = state.dropBox || state.placeHeldBox;
+      const currentDropProduct = state.dropProduct || state.dropHeldItem;
+      if (!currentHeldBox && !currentHeldProduct) return;
+
+      const direction = new THREE.Vector3();
+      camera.getWorldDirection(direction);
+      direction.y = 0;
+      direction.normalize();
+      const dropPosition: [number, number, number] = [
+        camera.position.x + direction.x * 1.1,
+        Math.max(0.08, camera.position.y - 0.9),
+        camera.position.z + direction.z * 1.1,
+      ];
+
+      if (currentHeldBox && typeof currentDropBox === 'function') currentDropBox(dropPosition);
+      if (currentHeldProduct && typeof currentDropProduct === 'function') currentDropProduct(dropPosition);
+    };
 
     window.addEventListener('pointerdown', handlePointerDown, true);
     window.addEventListener('keyup', releaseHeldObject);
     window.addEventListener('pointerup', releaseHeldObject);
+    window.addEventListener('vr-drop-held-object', releaseHeldObjectFromVR);
     return () => {
       window.removeEventListener('pointerdown', handlePointerDown, true);
       window.removeEventListener('keyup', releaseHeldObject);
       window.removeEventListener('pointerup', releaseHeldObject);
+      window.removeEventListener('vr-drop-held-object', releaseHeldObjectFromVR);
     };
   }, [heldBox, heldProduct, dropBox, dropProduct, camera]);
 

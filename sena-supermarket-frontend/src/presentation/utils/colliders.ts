@@ -4,7 +4,7 @@ import * as THREE from 'three';
 export const worldColliders: THREE.Box3[] = [];
 export const supermarketFloorColliders: THREE.Box3[] = [];
 export const shelfColliders: THREE.Box3[] = [];
-export const npcObstacleColliders: THREE.Box3[] = [];
+export const vehicleColliders: THREE.Box3[] = [];
 
 export function addColliderFromMesh(mesh: THREE.Object3D) {
   const box = new THREE.Box3().setFromObject(mesh);
@@ -21,8 +21,9 @@ export function addGroundCollider(mesh: THREE.Object3D, thickness = 0.04) {
 
 export function clearColliders() {
   worldColliders.length = 0;
+  supermarketFloorColliders.length = 0;
   shelfColliders.length = 0;
-  npcObstacleColliders.length = 0;
+  vehicleColliders.length = 0;
 }
 
 export function addShelfCollider(object: THREE.Object3D) {

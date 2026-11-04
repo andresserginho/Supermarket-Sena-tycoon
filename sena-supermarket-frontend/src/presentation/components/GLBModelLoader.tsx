@@ -1,5 +1,5 @@
 import React, { Suspense } from 'react';
-import { useGLTF } from '@react-three/drei';
+import { useGLTFModel } from '../utils/gltfLoader';
 
 interface GLBModelProps {
   url: string;
@@ -9,7 +9,7 @@ interface GLBModelProps {
 }
 
 const ModelInner: React.FC<GLBModelProps> = ({ url, position = [0, 0, 0], rotation = [0, 0, 0], scale = [1, 1, 1] }) => {
-  const { scene } = useGLTF(url);
+  const { scene } = useGLTFModel(url);
   return <primitive object={scene.clone()} position={position} rotation={rotation} scale={scale} />;
 };
 

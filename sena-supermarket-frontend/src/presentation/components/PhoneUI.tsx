@@ -193,6 +193,7 @@ export const PhoneUI: React.FC<PhoneUIProps> = ({ embedded = false }) => {
   const [lastTrackedHour, setLastTrackedHour] = useState<number>(hours);
   const [lastProcessedDay, setLastProcessedDay] = useState<number>(-1);
   const [liveTime, setLiveTime] = useState('');
+  const [vrProductIndex, setVrProductIndex] = useState(0);
 
   const updateMoney = (newAmount: number) => {
     useSimulationStore.setState({ money: Math.max(0, newAmount) } as any);
@@ -262,6 +263,33 @@ export const PhoneUI: React.FC<PhoneUIProps> = ({ embedded = false }) => {
     if (isOpen) requestAnimationFrame(() => setVisible(true));
     else setVisible(false);
   }, [isOpen]);
+
+  useEffect(() => {
+    const handleVrPhoneAction = (event: Event) => {
+      const action = (event as CustomEvent<{ action: string }>).detail?.action;
+      if (!isOpen || !action) return;
+
+      if (action === 'next' || action === 'previous') {
+        if (activeTab === 'productos') {
+          setVrProductIndex((current) => (current + (action === 'next' ? 1 : -1) + catalogProducts.length) % catalogProducts.length);
+        } else {
+          const tabs: TabType[] = ['estado', 'productos', 'inventario', 'muebles', 'chats', 'banco'];
+          const currentIndex = tabs.indexOf(activeTab);
+          const nextIndex = (currentIndex + (action === 'next' ? 1 : -1) + tabs.length) % tabs.length;
+          setActiveTab(tabs[nextIndex]);
+        }
+      }
+
+      if (action === 'select' && activeTab === 'productos') {
+        updateCart(catalogProducts[vrProductIndex].id, 1);
+      }
+
+      if (action === 'checkout') handleCheckout();
+    };
+
+    window.addEventListener('vr-phone-action', handleVrPhoneAction);
+    return () => window.removeEventListener('vr-phone-action', handleVrPhoneAction);
+  }, [activeTab, isOpen, vrProductIndex]);
 
   const updateCart = (prodId: string, delta: number) => {
     setCart((prev) => {
@@ -510,8 +538,9 @@ export const PhoneUI: React.FC<PhoneUIProps> = ({ embedded = false }) => {
         onMouseUp={(e) => e.stopPropagation()}
         onClick={(e) => e.stopPropagation()}
         style={{
-          position: embedded ? 'relative' : 'absolute', bottom: embedded ? undefined : 20, right: embedded ? undefined : 20,
-          width: embedded ? '100%' : '310px', height: embedded ? '100%' : '500px', minHeight: 0,
+          position: embedded ? 'relative' : 'fixed', bottom: embedded ? undefined : 24, right: embedded ? undefined : 24,
+          width: embedded ? '100%' : 'min(310px, calc(100vw - 32px))',
+          height: embedded ? '100%' : 'min(500px, calc(100dvh - 32px))', minHeight: 0,
           background: '#090d16', borderRadius: '20px', border: '3px solid #1e293b',
           boxShadow: '0 20px 40px rgba(0,0,0,0.8)', color: '#ffffff',
           fontFamily: 'system-ui, -apple-system, sans-serif', fontWeight: 700, padding: '12px',
