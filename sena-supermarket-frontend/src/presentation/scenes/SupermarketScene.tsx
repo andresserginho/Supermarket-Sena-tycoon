@@ -1,5 +1,5 @@
 // src/presentation/scenes/SupermarketScene.tsx
-import React, { useEffect, useState, useRef } from 'react';
+import React, { Suspense, useEffect, useState, useRef } from 'react';
 import * as THREE from 'three';
 import { Canvas, useFrame, useThree } from '@react-three/fiber';
 import { Text } from '@react-three/drei';
@@ -72,6 +72,7 @@ export const SupermarketScene: React.FC = () => {
   useEffect(() => {
     if (nightDecision === 'pending') {
       document.exitPointerLock?.();
+      usePhoneStore.setState({ isOpen: false });
     }
   }, [nightDecision]);
 
@@ -126,7 +127,7 @@ export const SupermarketScene: React.FC = () => {
         setVrError('Chrome no detecta un visor WebXR. Conecta las Oculus por Link/Air Link o instala WebXR Emulator; la emulación de dispositivos de Chrome no crea una sesión VR.');
         return;
       }
-      xrOriginRef.current?.position.set(-14.5, 0, 6);
+      xrOriginRef.current?.position.set(-16, 0, 0);
       return xrStore.enterVR();
     }).catch(() => {
       setVrError('No se pudo iniciar VR. Verifica que las gafas estén conectadas y que Chrome tenga permiso WebXR.');
@@ -137,7 +138,7 @@ export const SupermarketScene: React.FC = () => {
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       const activeTag = (e.target as HTMLElement)?.tagName;
-      if (activeTag === 'INPUT' || activeTag === 'TEXTAREA') return;
+      if (nightDecision === 'pending' || activeTag === 'INPUT' || activeTag === 'TEXTAREA') return;
 
       const key = e.key.toLowerCase();
       if (key === 'm') {
@@ -149,7 +150,7 @@ export const SupermarketScene: React.FC = () => {
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  }, []);
+  }, [nightDecision]);
 
   // Procesamiento de colisión con vehículos (solo descuenta salud)
   const handlePlayerHit = (damage: number) => {
@@ -200,49 +201,51 @@ export const SupermarketScene: React.FC = () => {
       )}
 
       <Canvas
-        shadows={{ type: THREE.PCFShadowMap }}
-        gl={{ powerPreference: 'high-performance', antialias: true }}
-        camera={{ position: [-14.5, 1.6, 6], fov: 75 }}
+        dpr={[1, 1.5]}
+        gl={{
+          powerPreference: 'high-performance',
+          antialias: true,
+          alpha: false,
+          preserveDrawingBuffer: false,
+        }}
+        camera={{ position: [-16, 1.6, 0], fov: 75 }}
+        onCreated={({ gl }) => {
+          gl.xr.setFoveation(0.5);
+          gl.domElement.addEventListener('webglcontextlost', (event) => {
+            event.preventDefault();
+          });
+          gl.domElement.addEventListener('webglcontextrestored', () => {
+            gl.renderLists.dispose();
+          });
+        }}
       >
         <XR store={xrStore}>
           <XRSessionObserver onChange={setIsVrPresenting} originRef={xrOriginRef} />
-          <XROrigin ref={xrOriginRef}>
-            <DayNightCycle />
-            <StreetLights />
-            <SupermarketEnvironment onPlayerHit={handlePlayerHit} xrOriginRef={xrOriginRef} />
-            <FirstPersonController xrOriginRef={xrOriginRef} />
-            <HeldPhone3D />
-            <CustomerServicePoint />
-
-            {/* Renderizador de Cajas de Pedidos dentro del entorno 3D */}
+          <DayNightCycle />
+          <StreetLights />
+          <SupermarketEnvironment onPlayerHit={handlePlayerHit} xrOriginRef={xrOriginRef} />
+          <XROrigin ref={xrOriginRef} />
+          <FirstPersonController
+            xrOriginRef={xrOriginRef}
+            isMovementPaused={nightDecision === 'pending'}
+          />
+          <HeldPhone3D />
+          <CustomerServicePoint />
+          <Suspense fallback={null}>
             <DeliveryBoxes />
-            <FurnitureSystem />
-            <XRNightDecision
-              visible={nightDecision === 'pending'}
-              onSleep={handleSleep}
-              onContinue={handleContinue}
-            />
-
-          </XROrigin>
+          </Suspense>
+          <FurnitureSystem />
+          <XRNightDecision
+            visible={nightDecision === 'pending'}
+            onSleep={handleSleep}
+            onContinue={handleContinue}
+          />
         </XR>
       </Canvas>
 
       {isPhoneOpen && !isVrPresenting && <PhoneUI />}
 
-      <Crosshair />
-
-      {nightDecision === 'pending' && !isVrPresenting && (
-        <div style={{ position: 'absolute', inset: 0, zIndex: 12000, display: 'grid', placeItems: 'center', background: 'rgba(0,0,0,0.72)' }}>
-          <div style={{ width: 320, padding: 20, borderRadius: 12, background: '#0f172a', color: '#fff', textAlign: 'center', fontFamily: 'sans-serif' }}>
-            <h2 style={{ margin: '0 0 8px' }}>Son las 10:00 PM</h2>
-            <p style={{ color: '#cbd5e1', fontSize: 14 }}>Dormir recupera salud y comienza un nuevo día. Si sigues jugando, perderás 1 punto de salud por segundo.</p>
-            <div style={{ display: 'flex', gap: 8 }}>
-              <button onClick={handleSleep} style={{ flex: 1, padding: 10, background: '#16a34a', color: '#fff', border: 0, borderRadius: 6, fontWeight: 'bold' }}>Dormir</button>
-              <button onClick={handleContinue} style={{ flex: 1, padding: 10, background: '#475569', color: '#fff', border: 0, borderRadius: 6, fontWeight: 'bold' }}>Seguir jugando</button>
-            </div>
-          </div>
-        </div>
-      )}
+      {nightDecision !== 'pending' && <Crosshair />}
 
       {/* Notificación de daño visual temporal */}
       {hitDamage !== null && (
@@ -274,47 +277,97 @@ const XRNightDecision: React.FC<{
   onSleep: () => void;
   onContinue: () => void;
 }> = ({ visible, onSleep, onContinue }) => {
-  const { camera, gl } = useThree();
+  const { camera } = useThree();
   const panelRef = useRef<THREE.Group>(null);
   const direction = useRef(new THREE.Vector3());
-  const position = useRef(new THREE.Vector3());
+  const targetPosition = useRef(new THREE.Vector3());
+  const targetQuaternion = useRef(new THREE.Quaternion());
+  const parentQuaternion = useRef(new THREE.Quaternion());
+  const actionHandled = useRef(false);
+
+  useEffect(() => {
+    actionHandled.current = false;
+  }, [visible]);
+
+  const selectAction = (
+    event: { stopPropagation: () => void },
+    action: () => void,
+  ) => {
+    event.stopPropagation();
+    if (actionHandled.current) return;
+    actionHandled.current = true;
+    action();
+  };
 
   useFrame(() => {
     const panel = panelRef.current;
-    if (!panel || !gl.xr.isPresenting) return;
+    if (!panel) return;
+
     camera.getWorldDirection(direction.current);
-    camera.getWorldPosition(position.current);
-    panel.position.copy(position.current).addScaledVector(direction.current, 1.4);
-    panel.rotation.y = Math.atan2(-direction.current.x, -direction.current.z);
+    camera.getWorldPosition(targetPosition.current);
+    targetPosition.current.addScaledVector(direction.current, 1.4);
+    panel.parent?.worldToLocal(targetPosition.current);
+    panel.position.lerp(targetPosition.current, 0.22);
+
+    camera.getWorldQuaternion(targetQuaternion.current);
+    panel.parent?.getWorldQuaternion(parentQuaternion.current);
+    targetQuaternion.current.premultiply(parentQuaternion.current.invert());
+    panel.quaternion.slerp(targetQuaternion.current, 0.22);
   });
 
-  if (!visible || !gl.xr.isPresenting) return null;
+  if (!visible) return null;
 
   return (
-    <group ref={panelRef}>
-      <mesh position={[0, 0, -0.035]}>
-        <boxGeometry args={[1.55, 0.82, 0.07]} />
-        <meshStandardMaterial color="#183b38" roughness={0.55} />
+    <group
+      ref={panelRef}
+      onPointerOver={() => { document.body.style.cursor = 'pointer'; }}
+      onPointerOut={() => { document.body.style.cursor = 'auto'; }}
+    >
+      <mesh position={[0, 0, -0.035]} renderOrder={1000}>
+        <boxGeometry args={[1.65, 1.02, 0.07]} />
+        <meshBasicMaterial color="#183b38" depthTest={false} depthWrite />
       </mesh>
-      <Text position={[0, 0.25, 0.015]} fontSize={0.105} color="#f2d18a" anchorX="center" anchorY="middle">
-        SON LAS 10:00 PM
+      <Text position={[0, 0.34, 0.015]} fontSize={0.09} anchorX="center" anchorY="middle" renderOrder={1001}>
+        Son las 10:00 PM
+        <meshBasicMaterial color="#f2d18a" depthTest={false} depthWrite={false} />
       </Text>
-      <Text position={[0, 0.07, 0.015]} fontSize={0.061} maxWidth={1.35} textAlign="center" color="#fff8e7" anchorX="center" anchorY="middle">
-        Dormir recupera salud y comienza un nuevo día. Si sigues, perderás salud cada segundo.
+      <Text position={[0, 0.07, 0.015]} fontSize={0.048} maxWidth={1.45} lineHeight={1.2} textAlign="center" anchorX="center" anchorY="middle" renderOrder={1001}>
+        Dormir recupera salud y comienza un nuevo día. Si sigues jugando, perderás 1 punto de salud por segundo.
+        <meshBasicMaterial color="#fff8e7" depthTest={false} depthWrite={false} />
       </Text>
-      <group position={[-0.37, -0.23, 0.02]} onClick={(event) => { event.stopPropagation(); onSleep(); }}>
-        <mesh>
-          <boxGeometry args={[0.66, 0.2, 0.04]} />
-          <meshStandardMaterial color="#26a269" />
+      <group
+        position={[-0.39, -0.34, 0.08]}
+        onPointerDown={(event) => selectAction(event, onSleep)}
+        onClick={(event) => selectAction(event, onSleep)}
+      >
+        <mesh
+          onPointerDown={(event) => selectAction(event, onSleep)}
+          onClick={(event) => selectAction(event, onSleep)}
+        >
+          <boxGeometry args={[0.7, 0.2, 0.08]} />
+          <meshBasicMaterial color="#26a269" depthTest={false} depthWrite />
         </mesh>
-        <Text position={[0, 0, 0.025]} fontSize={0.075} color="white" anchorX="center" anchorY="middle">DORMIR</Text>
+        <Text position={[0, 0, 0.045]} fontSize={0.066} anchorX="center" anchorY="middle" renderOrder={1002}>
+          Dormir
+          <meshBasicMaterial color="#fff" depthTest={false} depthWrite={false} />
+        </Text>
       </group>
-      <group position={[0.37, -0.23, 0.02]} onClick={(event) => { event.stopPropagation(); onContinue(); }}>
-        <mesh>
-          <boxGeometry args={[0.66, 0.2, 0.04]} />
-          <meshStandardMaterial color="#52706b" />
+      <group
+        position={[0.39, -0.34, 0.08]}
+        onPointerDown={(event) => selectAction(event, onContinue)}
+        onClick={(event) => selectAction(event, onContinue)}
+      >
+        <mesh
+          onPointerDown={(event) => selectAction(event, onContinue)}
+          onClick={(event) => selectAction(event, onContinue)}
+        >
+          <boxGeometry args={[0.7, 0.2, 0.08]} />
+          <meshBasicMaterial color="#52706b" depthTest={false} depthWrite />
         </mesh>
-        <Text position={[0, 0, 0.025]} fontSize={0.066} color="white" anchorX="center" anchorY="middle">SEGUIR</Text>
+        <Text position={[0, 0, 0.045]} fontSize={0.054} anchorX="center" anchorY="middle" renderOrder={1002}>
+          Seguir jugando
+          <meshBasicMaterial color="#fff" depthTest={false} depthWrite={false} />
+        </Text>
       </group>
     </group>
   );

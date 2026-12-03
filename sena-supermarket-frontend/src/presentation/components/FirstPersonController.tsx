@@ -4,20 +4,26 @@ import { useFrame, useThree } from '@react-three/fiber';
 import { PointerLockControls } from '@react-three/drei';
 import { useXRInputSourceState } from '@react-three/xr';
 import * as THREE from 'three';
-import { shelfColliders, supermarketFloorColliders, vehicleColliders, worldColliders } from '../utils/colliders';
+import { meshColliders, supermarketFloorColliders, worldColliders } from '../utils/colliders';
 import { useSimulationStore } from '../../application/store/useSimulationStore';
 import { usePhoneStore } from '../../application/store/usePhoneStore';
 
-function isPositionBlocked(position: THREE.Vector3, ignoreVehicleCollision = false): boolean {
+const collisionRaycaster = new THREE.Raycaster();
+const PLAYER_RADIUS = 0.3;
+
+function isPositionBlocked(
+  position: THREE.Vector3,
+  previousPosition: THREE.Vector3 = position,
+): boolean {
   if (position.x <= -23.45 || position.x >= 25.65) return true;
   if (position.z <= -89 || position.z >= 89) return true;
 
   const playerBox = new THREE.Box3(
-    new THREE.Vector3(position.x - 0.3, position.y - 1.6, position.z - 0.3),
-    new THREE.Vector3(position.x + 0.3, position.y + 0.4, position.z + 0.3)
+    new THREE.Vector3(position.x - PLAYER_RADIUS, position.y - 1.6, position.z - PLAYER_RADIUS),
+    new THREE.Vector3(position.x + PLAYER_RADIUS, position.y + 0.4, position.z + PLAYER_RADIUS)
   );
 
-  for (const collider of [...worldColliders, ...shelfColliders]) {
+  for (const collider of worldColliders) {
     if (supermarketFloorColliders.includes(collider)) continue;
     // El andén y el piso sostienen al jugador, pero no deben comportarse como paredes.
     if (collider.max.y <= 0.16) continue;
@@ -26,9 +32,26 @@ function isPositionBlocked(position: THREE.Vector3, ignoreVehicleCollision = fal
     }
   }
 
-  if (!ignoreVehicleCollision && vehicleColliders.some((collider) => playerBox.intersectsBox(collider))) {
-    return true;
+  const movement = new THREE.Vector3(
+    position.x - previousPosition.x,
+    0,
+    position.z - previousPosition.z,
+  );
+  const movementDistance = movement.length();
+  if (movementDistance > 0.001 && meshColliders.length > 0) {
+    movement.normalize();
+    const floorY = previousPosition.y - 1.6;
+    for (const height of [0.2, 0.8, 1.45]) {
+      collisionRaycaster.set(
+        new THREE.Vector3(previousPosition.x, floorY + height, previousPosition.z),
+        movement,
+      );
+      collisionRaycaster.near = 0;
+      collisionRaycaster.far = movementDistance + PLAYER_RADIUS;
+      if (collisionRaycaster.intersectObjects(meshColliders, false).length > 0) return true;
+    }
   }
+
   return false;
 }
 
@@ -58,9 +81,10 @@ function fireKeyRelease(code: string) {
 
 interface FirstPersonControllerProps {
   xrOriginRef?: React.RefObject<THREE.Group | null>;
+  isMovementPaused?: boolean;
 }
 
-export const FirstPersonController: React.FC<FirstPersonControllerProps> = ({ xrOriginRef }) => {
+export const FirstPersonController: React.FC<FirstPersonControllerProps> = ({ xrOriginRef, isMovementPaused = false }) => {
   const { camera, gl } = useThree();
   const moveState = useRef({ forward: false, backward: false, left: false, right: false });
   const rotationRef = useRef({ yaw: 0, pitch: 0 });
@@ -73,7 +97,6 @@ export const FirstPersonController: React.FC<FirstPersonControllerProps> = ({ xr
   // Referencias para evitar que los botones se disparen cientos de veces por segundo
   const triggerWasPressed = useRef(false);
   const menuWasPressed = useRef(false);
-  const gripWasPressed = useRef(false);
   const buttonAWasPressed = useRef(false);
   const buttonBWasPressed = useRef(false);
   const triggerIsPlacingFurniture = useRef(false);
@@ -88,7 +111,7 @@ export const FirstPersonController: React.FC<FirstPersonControllerProps> = ({ xr
   }, [isPhoneOpen]);
 
   useEffect(() => {
-    camera.position.set(-14.5, 1.68, 6);
+    camera.position.set(-16, 1.68, 0);
     camera.rotation.set(0, Math.PI / 2, 0);
 
     const euler = new THREE.Euler().setFromQuaternion(camera.quaternion, 'YXZ');
@@ -125,6 +148,7 @@ export const FirstPersonController: React.FC<FirstPersonControllerProps> = ({ xr
   //  LÓGICA EXCLUSIVA DE VR
   // ===================================================
   function handleVRFrame(delta: number) {
+    if (isMovementPaused) return;
     const speed = 2.2 * delta;
     const phoneOpen = usePhoneStore.getState().isOpen;
     
@@ -135,40 +159,37 @@ export const FirstPersonController: React.FC<FirstPersonControllerProps> = ({ xr
       if (phoneOpen) window.dispatchEvent(new CustomEvent('vr-phone-action', { detail: { action: 'select' } }));
       else if (useSimulationStore.getState().holdingFurniture) {
         triggerIsPlacingFurniture.current = true;
-        window.dispatchEvent(new CustomEvent('vr-place-furniture'));
       } else {
         triggerIsPlacingFurniture.current = false;
         fireKeyPress('KeyE');
       }
     }
-    if (!triggerPressed && triggerWasPressed.current && !phoneOpen && !triggerIsPlacingFurniture.current) fireKeyRelease('KeyE');
-    if (!triggerPressed) triggerIsPlacingFurniture.current = false;
+    if (!triggerPressed && triggerWasPressed.current) {
+      if (triggerIsPlacingFurniture.current) {
+        window.dispatchEvent(new CustomEvent('vr-place-furniture'));
+        triggerIsPlacingFurniture.current = false;
+      } else {
+        if (!phoneOpen) fireKeyRelease('KeyE');
+        window.dispatchEvent(new CustomEvent('vr-trigger-release'));
+      }
+    }
     triggerWasPressed.current = triggerPressed;
 
     // 2. Menú (Abrir Celular)
     const menuButton = leftController?.gamepad?.['x-button']; 
     const menuPressed = menuButton?.state === 'pressed';
-    if (menuPressed && !menuWasPressed.current) {
+    if (menuPressed && !menuWasPressed.current && !isMovementPaused) {
       usePhoneStore.setState((s) => ({ isOpen: !s.isOpen }));
     }
     menuWasPressed.current = menuPressed;
 
-    // 3. Grip (Sujetar Cajas - Asignamos tecla 'G' temporalmente para cuando conectes la lógica)
-    const grip = rightController?.gamepad?.['xr-standard-squeeze'] ?? leftController?.gamepad?.['xr-standard-squeeze'];
-    const gripPressed = grip?.state === 'pressed';
-    if (gripPressed && !gripWasPressed.current) fireKeyPress('KeyG'); // <-- Listo para tu sistema de cajas
-    if (!gripPressed && gripWasPressed.current) {
-      fireKeyRelease('KeyG');
-      window.dispatchEvent(new CustomEvent('vr-drop-held-object'));
-    }
-    gripWasPressed.current = gripPressed;
-
+    // 3. Grip is not used to release held objects; the trigger release owns that action.
     // 4. Botones A/X (Confirmar) y B/Y (Cancelar)
     const buttonA = rightController?.gamepad?.['a-button'];
     const buttonAPressed = buttonA?.state === 'pressed';
     if (buttonAPressed && !buttonAWasPressed.current) {
       if (phoneOpen) window.dispatchEvent(new CustomEvent('vr-phone-action', { detail: { action: 'checkout' } }));
-      else fireKeyPress('Enter');
+      else if (!useSimulationStore.getState().holdingFurniture) fireKeyPress('Enter');
     }
     buttonAWasPressed.current = buttonAPressed;
 
@@ -177,7 +198,7 @@ export const FirstPersonController: React.FC<FirstPersonControllerProps> = ({ xr
     if (buttonBPressed && !buttonBWasPressed.current) fireKeyPress('Escape'); // Cancelar/Cerrar diálogo
     buttonBWasPressed.current = buttonBPressed;
 
-    if (!xrOriginRef?.current) return;
+    if (!xrOriginRef?.current || isMovementPaused) return;
 
     // 5. Movimiento con Joystick Izquierdo
     const session = gl.xr.getSession();
@@ -211,7 +232,7 @@ export const FirstPersonController: React.FC<FirstPersonControllerProps> = ({ xr
       if (supportY !== null) {
         nextWorldPosition.y += supportY - originPosition.y;
       }
-      if (supportY !== null && !isPositionBlocked(nextWorldPosition)) {
+      if (supportY !== null && !isPositionBlocked(nextWorldPosition, currentWorldPosition)) {
         xrOriginRef.current.position.add(direction);
         xrOriginRef.current.position.y = supportY;
       }
@@ -252,6 +273,7 @@ export const FirstPersonController: React.FC<FirstPersonControllerProps> = ({ xr
     }
 
     // LÓGICA DE ESCRITORIO
+    if (isMovementPaused) return;
     const speed = 10 * delta;
     const moveForward = (moveState.current.forward ? 1 : 0) - (moveState.current.backward ? 1 : 0);
     const moveSide = (moveState.current.right ? 1 : 0) - (moveState.current.left ? 1 : 0);
@@ -272,18 +294,18 @@ export const FirstPersonController: React.FC<FirstPersonControllerProps> = ({ xr
 
     const nextPos = camera.position.clone();
     nextPos.x += direction.x;
-    if (!isPositionBlocked(nextPos)) {
+    if (!isPositionBlocked(nextPos, camera.position)) {
       camera.position.x = nextPos.x;
     }
 
     const nextPosZ = camera.position.clone();
     nextPosZ.z += direction.z;
-    if (!isPositionBlocked(nextPosZ)) {
+    if (!isPositionBlocked(nextPosZ, camera.position)) {
       camera.position.z = nextPosZ.z;
     }
 
     camera.position.y = 1.6;
   });
 
-  return <PointerLockControls ref={controlsRef} />;
+  return isMovementPaused ? null : <PointerLockControls ref={controlsRef} />;
 };

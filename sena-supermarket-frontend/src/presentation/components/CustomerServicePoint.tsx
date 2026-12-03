@@ -1,8 +1,11 @@
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Text } from '@react-three/drei';
 import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
-import { worldColliders } from '../utils/colliders';
+import { registerObjectMeshColliders, removeObjectMeshColliders } from '../utils/colliders';
+import { useGLTFModel } from '../utils/gltfLoader';
+import { MODELOS_3D } from '../../application/data/modelosUrls';
+import { SUPERMARKET_FLOOR_Y } from '../../application/data/supermarketBounds';
 
 const ACTIVATION_DISTANCE = 4;
 
@@ -13,7 +16,7 @@ const HELP_TOPICS = [
   },
   {
     question: '¿Cómo juego con Meta Touch?',
-    answer: 'Joystick izquierdo: caminar. Joystick derecho: giro por pasos. Gatillo: interactuar; Grip: agarrar y soltar. X abre el celular; A confirma y B cancela.',
+    answer: 'Joystick izquierdo: caminar. Joystick derecho: giro por pasos. Gatillo: interactuar y soltar objetos al liberarlo. X abre el celular; A confirma y B cancela.',
   },
   {
     question: '¿Cómo uso el celular e inventario?',
@@ -37,6 +40,42 @@ const HELP_TOPICS = [
   },
 ];
 
+const InformationDesk: React.FC = () => {
+  const { scene } = useGLTFModel(MODELOS_3D.escritorioInformacion);
+  const model = useMemo(() => scene.clone(true), [scene]);
+  const rootRef = useRef<THREE.Group>(null);
+  const transform = useMemo(() => {
+    const bounds = new THREE.Box3().setFromObject(model);
+    const size = bounds.getSize(new THREE.Vector3());
+    const scale = new THREE.Vector3(
+      size.x > 0.001 ? 2.2 / size.x : 1,
+      size.y > 0.001 ? 0.9 / size.y : 1,
+      size.z > 0.001 ? 1.2 / size.z : 1,
+    );
+    const center = bounds.getCenter(new THREE.Vector3());
+    return {
+      scale,
+      offset: new THREE.Vector3(
+        -center.x * scale.x,
+        -bounds.min.y * scale.y,
+        -center.z * scale.z,
+      ),
+    };
+  }, [model]);
+
+  useEffect(() => {
+    if (!rootRef.current) return;
+    const colliders = registerObjectMeshColliders(rootRef.current);
+    return () => removeObjectMeshColliders(colliders);
+  }, [model, transform]);
+
+  return (
+    <group ref={rootRef} scale={transform.scale} position={transform.offset}>
+      <primitive object={model} />
+    </group>
+  );
+};
+
 function speak(text: string) {
   if (!('speechSynthesis' in window)) return;
   window.speechSynthesis.cancel();
@@ -56,18 +95,6 @@ export const CustomerServicePoint: React.FC = () => {
   const [selectedTopic, setSelectedTopic] = useState<number | null>(null);
   const wasActive = useRef(false);
   const dismissed = useRef(false);
-
-  React.useEffect(() => {
-    const counterCollider = new THREE.Box3(
-      new THREE.Vector3(-17.39, 0.08, 7.08),
-      new THREE.Vector3(-16.61, 1.16, 8.92),
-    );
-    worldColliders.push(counterCollider);
-    return () => {
-      const colliderIndex = worldColliders.indexOf(counterCollider);
-      if (colliderIndex >= 0) worldColliders.splice(colliderIndex, 1);
-    };
-  }, []);
 
   useFrame(() => {
     const counter = counterRef.current;
@@ -101,15 +128,8 @@ export const CustomerServicePoint: React.FC = () => {
   };
 
   return (
-    <group ref={counterRef} position={[-17, 0.08, 8]} rotation={[0, Math.PI / 2, 0]}>
-      <mesh position={[0, 0.48, 0]} castShadow receiveShadow>
-        <boxGeometry args={[1.65, 0.84, 0.62]} />
-        <meshStandardMaterial color="#176b55" roughness={0.72} />
-      </mesh>
-      <mesh position={[0, 0.96, 0]} castShadow receiveShadow>
-        <boxGeometry args={[1.82, 0.12, 0.76]} />
-        <meshStandardMaterial color="#d6a86b" roughness={0.5} />
-      </mesh>
+    <group ref={counterRef} position={[-14.2, SUPERMARKET_FLOOR_Y, 2.8]} rotation={[0, Math.PI / 2, 0]}>
+      <InformationDesk />
       <mesh position={[0, 1.08, 0.23]}>
         <boxGeometry args={[1.08, 0.27, 0.035]} />
         <meshStandardMaterial color="#0f4237" />

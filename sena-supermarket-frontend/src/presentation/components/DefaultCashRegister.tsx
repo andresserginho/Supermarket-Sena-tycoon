@@ -1,20 +1,66 @@
-import React, { useEffect, useRef } from 'react';
+import React, { useEffect, useMemo, useRef } from 'react';
 import { Text } from '@react-three/drei';
 import { useFrame } from '@react-three/fiber';
 import { useXRInputSourceState } from '@react-three/xr';
 import * as THREE from 'three';
-import { worldColliders } from '../utils/colliders';
+import { registerObjectMeshColliders, removeObjectMeshColliders } from '../utils/colliders';
 import { CashRegister3D } from './CashRegister3D';
+import { MODELOS_3D } from '../../application/data/modelosUrls';
+import { useGLTFModel } from '../utils/gltfLoader';
+import { useSimulationStore } from '../../application/store/useSimulationStore';
+
+const OfficialCashDesk: React.FC = () => {
+  const { scene } = useGLTFModel(MODELOS_3D.mesaCajaRegistradora);
+  const model = useMemo(() => scene.clone(true), [scene]);
+  const modelRootRef = useRef<THREE.Group>(null);
+  const transform = useMemo(() => {
+    const bounds = new THREE.Box3().setFromObject(model);
+    const size = bounds.getSize(new THREE.Vector3());
+    const scale = new THREE.Vector3(2.3 / size.x, 1.05 / size.y, 1.25 / size.z);
+    const center = bounds.getCenter(new THREE.Vector3());
+    return {
+      scale,
+      offset: new THREE.Vector3(-center.x * scale.x, -bounds.min.y * scale.y, -center.z * scale.z),
+    };
+  }, [model]);
+
+  useEffect(() => {
+    if (!modelRootRef.current) return;
+    const colliders = registerObjectMeshColliders(modelRootRef.current);
+    return () => removeObjectMeshColliders(colliders);
+  }, [model, transform]);
+
+  return (
+    <group ref={modelRootRef} scale={transform.scale} position={transform.offset}>
+      <primitive object={model} />
+    </group>
+  );
+};
 
 const DefaultCashRegister: React.FC = () => {
-  const registerRef = useRef<THREE.Group>(null);
   const drawerRef = useRef<THREE.Group>(null);
-  const beltMarksRef = useRef<THREE.Mesh[]>([]);
+  const screenRootRef = useRef<THREE.Group>(null);
   const cashTargetsRef = useRef<THREE.Mesh[]>([]);
   const raycasterRef = useRef(new THREE.Raycaster());
   const rightController = useXRInputSourceState('controller', 'right');
   const gripWasPressed = useRef(false);
   const drawerTarget = useRef(0);
+  const registerUnlocked = useSimulationStore((state) =>
+    !state.placedFurniture.some((item) => item.catalogId === 'mueble_caja') &&
+    state.furnitureInventory.some((item) => item.catalogId === 'mueble_caja'),
+  );
+  const { scene: screenScene } = useGLTFModel(MODELOS_3D.pantallaRegistradora);
+  const screenModel = useMemo(() => screenScene.clone(true), [screenScene]);
+
+  useEffect(() => {
+    if (!screenRootRef.current || !drawerRef.current) return;
+    const screenColliders = registerObjectMeshColliders(screenRootRef.current);
+    const drawerColliders = registerObjectMeshColliders(drawerRef.current);
+    return () => {
+      removeObjectMeshColliders(screenColliders);
+      removeObjectMeshColliders(drawerColliders);
+    };
+  }, [screenModel]);
 
   const setCashTarget = (index: number, amount: number, mesh: THREE.Mesh | null) => {
     if (!mesh) return;
@@ -23,32 +69,22 @@ const DefaultCashRegister: React.FC = () => {
   };
 
   useEffect(() => {
-    const registerCollider = new THREE.Box3(
-      new THREE.Vector3(-20.55, 0.08, 5.32),
-      new THREE.Vector3(-18.05, 1.08, 6.68),
-    );
-    worldColliders.push(registerCollider);
     const handleDrawer = (event: Event) => {
       drawerTarget.current = (event as CustomEvent<{ open: boolean }>).detail.open ? 1 : 0;
     };
     window.addEventListener('cash-drawer-state', handleDrawer);
     return () => {
       window.removeEventListener('cash-drawer-state', handleDrawer);
-      const colliderIndex = worldColliders.indexOf(registerCollider);
-      if (colliderIndex >= 0) worldColliders.splice(colliderIndex, 1);
     };
   }, []);
 
-  useFrame(({ clock }, delta) => {
+  useFrame((_, delta) => {
     if (drawerRef.current) {
       drawerRef.current.position.z = THREE.MathUtils.damp(drawerRef.current.position.z, 0.52 + drawerTarget.current * 0.38, 12, delta);
     }
-    beltMarksRef.current.forEach((mark, index) => {
-      mark.position.x = ((clock.elapsedTime * 0.38 + index * 0.42) % 1.68) - 0.84;
-    });
 
     const gripPressed = rightController?.gamepad?.['xr-standard-squeeze']?.state === 'pressed';
-    if (gripPressed && !gripWasPressed.current && drawerTarget.current > 0.5 && rightController?.object) {
+    if (registerUnlocked && gripPressed && !gripWasPressed.current && drawerTarget.current > 0.5 && rightController?.object) {
       const origin = rightController.object.getWorldPosition(new THREE.Vector3());
       const direction = rightController.object.getWorldDirection(new THREE.Vector3()).negate();
       raycasterRef.current.set(origin, direction);
@@ -63,46 +99,34 @@ const DefaultCashRegister: React.FC = () => {
   });
 
   return (
-    <group ref={registerRef} position={[-19.3, 0.08, 6]} rotation={[0, Math.PI / 2, 0]}>
-      <mesh position={[0, 0.49, 0]} castShadow receiveShadow>
-        <boxGeometry args={[2.3, 0.9, 1.25]} />
-        <meshStandardMaterial color="#c82032" roughness={0.58} />
-      </mesh>
-      <mesh position={[0, 0.99, 0]} castShadow receiveShadow>
-        <boxGeometry args={[2.48, 0.14, 1.4]} />
-        <meshStandardMaterial color="#dbe4ed" roughness={0.34} />
-      </mesh>
-      <mesh position={[-0.34, 1.075, 0]}>
-        <boxGeometry args={[1.45, 0.035, 0.88]} />
-        <meshStandardMaterial color="#222c3a" metalness={0.22} roughness={0.32} />
-      </mesh>
-      {Array.from({ length: 5 }, (_, index) => (
-        <mesh
-          key={index}
-          ref={(mesh) => { if (mesh) beltMarksRef.current[index] = mesh; }}
-          position={[-0.84 + index * 0.42, 1.097, 0]}
-        >
-          <boxGeometry args={[0.035, 0.008, 0.78]} />
-          <meshStandardMaterial color="#718093" />
-        </mesh>
-      ))}
-
-      <group position={[0.82, 1.18, 0.48]} rotation={[-0.18, 0, 0]} onClick={(event) => {
-        event.stopPropagation();
-        window.dispatchEvent(new CustomEvent('cash-card-payment'));
-      }}>
-        <mesh>
-          <boxGeometry args={[0.38, 0.12, 0.48]} />
-          <meshStandardMaterial color="#17212d" />
-        </mesh>
-        <mesh position={[0, 0.072, -0.04]} rotation={[-0.35, 0, 0]}>
-          <boxGeometry args={[0.31, 0.018, 0.24]} />
-          <meshStandardMaterial color="#38c8bd" emissive="#167e78" emissiveIntensity={0.35} />
-        </mesh>
-        <Text position={[0, 0.09, -0.035]} fontSize={0.045} color="#082a2b" anchorX="center" anchorY="middle">
-          TARJETA
-        </Text>
+    <group position={[-19.3, 0.035, 4.3]} rotation={[0, Math.PI / 2, 0]}>
+      <OfficialCashDesk />
+      <group ref={screenRootRef} position={[0.58, 1.05, -0.2]}>
+        <primitive object={screenModel} />
       </group>
+
+      {registerUnlocked ? (
+        <group position={[0.82, 1.18, 0.48]} rotation={[-0.18, 0, 0]} onClick={(event) => {
+          event.stopPropagation();
+          window.dispatchEvent(new CustomEvent('cash-card-payment'));
+        }}>
+          <mesh>
+            <boxGeometry args={[0.38, 0.12, 0.48]} />
+            <meshStandardMaterial color="#17212d" />
+          </mesh>
+          <mesh position={[0, 0.072, -0.04]} rotation={[-0.35, 0, 0]}>
+            <boxGeometry args={[0.31, 0.018, 0.24]} />
+            <meshStandardMaterial color="#38c8bd" emissive="#167e78" emissiveIntensity={0.35} />
+          </mesh>
+          <Text position={[0, 0.09, -0.035]} fontSize={0.045} color="#082a2b" anchorX="center" anchorY="middle">
+            TARJETA
+          </Text>
+        </group>
+      ) : (
+        <Text position={[0, 1.35, 0.58]} fontSize={0.085} maxWidth={1.6} textAlign="center" color="#facc15" anchorX="center" anchorY="middle">
+          Caja Registradora
+        </Text>
+      )}
 
       <group ref={drawerRef} position={[0, 0.76, 0.52]}>
         <mesh>
@@ -143,7 +167,7 @@ const DefaultCashRegister: React.FC = () => {
         ))}
       </group>
 
-      <CashRegister3D />
+      {registerUnlocked && <CashRegister3D />}
     </group>
   );
 };

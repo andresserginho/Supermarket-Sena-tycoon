@@ -1,9 +1,17 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import { usePhoneStore } from '../../application/store/usePhoneStore';
-import { useSimulationStore } from '../../application/store/useSimulationStore';
+import {
+  FULL_SUPERMARKET_PRICE,
+  useSimulationStore,
+} from '../../application/store/useSimulationStore';
 import { recoverHealth } from '../../infrastructure/api/progressApi';
 import { useGameTime } from '../hooks/useGameTime';
-import { MODELOS_3D } from '../../application/data/modelosUrls';
+import {
+  FURNITURE_CATALOG,
+  PRODUCT_CATALOG,
+  type FurnitureCatalogEntry,
+  type ProductCatalogEntry,
+} from '../../application/data/productModels';
 
 export interface DeliveryItem {
   productId: string;
@@ -12,24 +20,6 @@ export interface DeliveryItem {
 }
 
 type TabType = 'muebles' | 'estado' | 'productos' | 'inventario' | 'chats' | 'banco';
-
-interface ProductCatalog {
-  id: string;
-  name: string;
-  unitPrice: number;
-  boxUnits: number;
-  icon: string;
-}
-
-interface FurnitureCatalog {
-  id: string;
-  name: string;
-  model: string;
-  buyPrice: number;
-  sellPrice: number;
-  icon: string;
-  canChangeColor: boolean;
-}
 
 interface OwnedFurniture {
   uid: string;
@@ -138,18 +128,10 @@ const chatPool: ChatMessage[] = [
   },
 ];
 
-const catalogFurniture: FurnitureCatalog[] = [
-  { id: 'mueble_caja', name: 'Caja Registradora', model: MODELOS_3D.mesaCajaRegistradora, buyPrice: 50000, sellPrice: 40000, icon: '🖥️', canChangeColor: true },
-  { id: 'mueble_estante', name: 'Estante Individual', model: MODELOS_3D.estanteIndividual, buyPrice: 25000, sellPrice: 20000, icon: '🗄️', canChangeColor: true },
-];
-
-const catalogProducts: ProductCatalog[] = [
-  { id: 'prod_leche', name: 'Leche Entera 1L', unitPrice: 3800, boxUnits: 6, icon: '🥛' },
-  { id: 'prod_pan', name: 'Pan Tajado Familiar', unitPrice: 4500, boxUnits: 8, icon: '🍞' },
-  { id: 'prod_arroz', name: 'Arroz Diana 1 kg', unitPrice: 4200, boxUnits: 12, icon: '🌾' },
-  { id: 'prod_aceite', name: 'Aceite Vegetal 900ml', unitPrice: 9800, boxUnits: 6, icon: '🍾' },
-  { id: 'prod_huevos', name: 'Cubeta Huevos x30', unitPrice: 16000, boxUnits: 4, icon: '🥚' },
-];
+const catalogFurniture: FurnitureCatalogEntry[] = FURNITURE_CATALOG;
+const catalogProducts: ProductCatalogEntry[] = PRODUCT_CATALOG;
+const FURNITURE_PLACEMENT_HINT =
+  'PC: pulsa P para colocar, R gira y Q cancela. VR: mantén el gatillo para apuntar y suéltalo para colocar; joystick derecho gira.';
 
 const bankOffers: BankLoanOffer[] = [
   { id: 'bank_1', bankName: 'Banco Nacional (Nivel 1)', minLevel: 1, loanAmount: 500000, dailyInstallment: 40000, penaltyFee: 70000, icon: '🏦' },
@@ -170,9 +152,17 @@ export const PhoneUI: React.FC<PhoneUIProps> = ({ embedded = false }) => {
   
   const playerState = store.playerState || { level: 1, health: 100, hunger: 100 };
   const inventory = (store.inventory || {}) as Record<string, number>;
-  const addDeliveryBox = store.addDeliveryBox;
+  const scheduleDeliveryBoxes = store.scheduleDeliveryBoxes;
+  const hasFullSupermarket = store.hasFullSupermarket ?? false;
 
   const furnitureInventory: OwnedFurniture[] = store.furnitureInventory || [];
+  const placedFurniture: OwnedFurniture[] = store.placedFurniture || [];
+  const ownedFurniture = [
+    ...furnitureInventory,
+    ...placedFurniture.filter((placed) =>
+      !furnitureInventory.some((item: OwnedFurniture) => item.uid === placed.uid),
+    ),
+  ];
   const setFurnitureInventory = (inv: any) => useSimulationStore.setState({ furnitureInventory: inv } as any);
 
   const activeLoan = store.activeLoan || null;
@@ -188,6 +178,8 @@ export const PhoneUI: React.FC<PhoneUIProps> = ({ embedded = false }) => {
   const [visible, setVisible] = useState(false);
 
   const [cart, setCart] = useState<Record<string, number>>({});
+  const [isSubmittingOrder, setIsSubmittingOrder] = useState(false);
+  const checkoutInProgress = useRef(false);
   const [salePrices, setSalePrices] = useState<Record<string, number>>({});
   const [activeChats, setActiveChats] = useState<ChatMessage[]>([]);
   const [lastTrackedHour, setLastTrackedHour] = useState<number>(hours);
@@ -292,6 +284,8 @@ export const PhoneUI: React.FC<PhoneUIProps> = ({ embedded = false }) => {
   }, [activeTab, isOpen, vrProductIndex]);
 
   const updateCart = (prodId: string, delta: number) => {
+    checkoutInProgress.current = false;
+    setIsSubmittingOrder(false);
     setCart((prev) => {
       const newQty = Math.max(0, (prev[prodId] || 0) + delta);
       const updated = { ...prev };
@@ -307,13 +301,17 @@ export const PhoneUI: React.FC<PhoneUIProps> = ({ embedded = false }) => {
   }, 0);
 
   const handleCheckout = () => {
+    if (checkoutInProgress.current) return;
     if (totalCartCost === 0) return;
+    checkoutInProgress.current = true;
+    setIsSubmittingOrder(true);
+
     if (money < totalCartCost) {
+      checkoutInProgress.current = false;
+      setIsSubmittingOrder(false);
       alert(`Fondos insuficientes. Necesitas $${totalCartCost.toLocaleString()} COP`);
       return;
     }
-
-    const newMoney = money - totalCartCost;
 
     const updatedInventory = { ...inventory };
     Object.entries(cart).forEach(([prodId, qty]) => {
@@ -326,7 +324,7 @@ export const PhoneUI: React.FC<PhoneUIProps> = ({ embedded = false }) => {
       allItems.push({ productId: prodId, productName: prod?.name || prodId, quantity: qty });
     });
 
-    const MAX_ITEMS_PER_BOX = 12;
+    const MAX_ITEMS_PER_BOX = 9;
     const boxesToCreate: DeliveryItem[][] = [];
     let currentBoxItems: DeliveryItem[] = [];
     let currentBoxCount = 0;
@@ -349,50 +347,20 @@ export const PhoneUI: React.FC<PhoneUIProps> = ({ embedded = false }) => {
 
     if (currentBoxItems.length > 0) boxesToCreate.push(currentBoxItems);
 
-    const currentBoxes = store.deliveryBoxes || [];
-    const totalSpawned = store.totalSpawnedBoxes ?? currentBoxes.length;
-
-    boxesToCreate.forEach((boxItems, idx) => {
-      const globalIdx = totalSpawned + idx;
-      const maxPerRow = 3;
-      const row = Math.floor(globalIdx / maxPerRow) % 2;
-      const stackLevel = Math.floor(globalIdx / 6);
-      const col = globalIdx % maxPerRow;
-
-      // Posición del andén, fuera de la carretera
-      const posX = -7.4 + (col * 0.55);
-      const posY = 0.081 + (stackLevel * 0.32);
-      const posZ = 0.8 + (row * 0.55);
-
-      const newBox = {
-        id: `box_${Date.now()}_${idx}_${Math.random().toString(36).substr(2, 5)}`,
-        items: boxItems,
-        position: [posX, posY, posZ] as [number, number, number],
-        deliveryTimeGameHours: hours,
-      };
-
-      if (typeof addDeliveryBox === 'function') {
-        try {
-          addDeliveryBox(boxItems, [posX, posY, posZ]);
-        } catch {
-          addDeliveryBox(newBox);
-        }
-      } else {
-        const existingBoxes = useSimulationStore.getState().deliveryBoxes || [];
-        useSimulationStore.setState({
-          deliveryBoxes: [...existingBoxes, newBox],
-        } as any);
-      }
-    });
+    if (typeof scheduleDeliveryBoxes !== 'function' || !scheduleDeliveryBoxes(boxesToCreate)) {
+      checkoutInProgress.current = false;
+      setIsSubmittingOrder(false);
+      triggerNotification('⚠️ No hay espacio para recibir este pedido. Retira cajas antes de continuar.');
+      return;
+    }
 
     useSimulationStore.setState({
-      money: newMoney,
+      money: useSimulationStore.getState().money - totalCartCost,
       inventory: updatedInventory,
-      totalSpawnedBoxes: totalSpawned + boxesToCreate.length,
     } as any);
 
     setCart({});
-    triggerNotification(`📦 ¡Pedido realizado! Caja de entrega generada.`);
+    triggerNotification('📦 Pedido confirmado. Las cajas llegarán en 30 segundos.');
   };
 
   const handleAnswerChat = (chatId: string, optionIdx: number) => {
@@ -468,7 +436,7 @@ export const PhoneUI: React.FC<PhoneUIProps> = ({ embedded = false }) => {
     setSalePrices((prev) => ({ ...prev, [id]: num }));
   };
 
-  const handleBuyFurniture = (item: FurnitureCatalog) => {
+  const handleBuyFurniture = (item: FurnitureCatalogEntry) => {
     if (money < item.buyPrice) {
       triggerNotification('⚠️ Fondos insuficientes para este mueble.');
       return;
@@ -481,22 +449,60 @@ export const PhoneUI: React.FC<PhoneUIProps> = ({ embedded = false }) => {
       color: item.canChangeColor ? '#ffffff' : undefined,
     };
     setFurnitureInventory([...furnitureInventory, newFurniture]);
-    triggerNotification(`✅ Compraste: ${item.name}`);
+    useSimulationStore.setState({
+      holdingFurniture: { ...newFurniture, model: item.model },
+    } as any);
+    close();
+    triggerNotification(`✅ Compraste: ${item.name}. ${FURNITURE_PLACEMENT_HINT}`);
+  };
+
+  const handleBuyFullSupermarket = () => {
+    const purchased = useSimulationStore.getState().purchaseFullSupermarket();
+    if (!purchased) {
+      triggerNotification(
+        hasFullSupermarket
+          ? 'El supermercado completo ya está desbloqueado.'
+          : `Fondos insuficientes para la expansión de $${FULL_SUPERMARKET_PRICE.toLocaleString()}.`,
+      );
+      return;
+    }
+    triggerNotification('🏬 ¡Supermercado completo comprado y cargando!');
   };
 
   const handleSellFurniture = (uid: string) => {
-    const item = furnitureInventory.find((f) => f.uid === uid);
+    const item = ownedFurniture.find((f) => f.uid === uid);
     if (!item) return;
+    if (useSimulationStore.getState().looseProducts.some((product) => product.shelfSlot?.shelfUid === uid)) {
+      triggerNotification('Retira primero los productos de este estante.');
+      return;
+    }
     const catalogItem = catalogFurniture.find((c) => c.id === item.catalogId);
     if (!catalogItem) return;
 
-    updateMoney(money + catalogItem.sellPrice);
-    setFurnitureInventory(furnitureInventory.filter((f) => f.uid !== uid));
-    const currentPlaced = (useSimulationStore.getState() as any).placedFurniture || [];
-    useSimulationStore.setState({
-      placedFurniture: currentPlaced.filter((f: any) => f.uid !== uid),
-    } as any);
+    updateMoney(useSimulationStore.getState().money + catalogItem.sellPrice);
+    useSimulationStore.setState((state) => ({
+      furnitureInventory: state.furnitureInventory.filter((f) => f.uid !== uid),
+      placedFurniture: state.placedFurniture.filter((f) => f.uid !== uid),
+      holdingFurniture: state.holdingFurniture?.uid === uid ? null : state.holdingFurniture,
+    }));
     triggerNotification(`💰 Vendido por $${catalogItem.sellPrice.toLocaleString()}`);
+  };
+
+  const handleRemoveFurniture = (uid: string) => {
+    const item = ownedFurniture.find((f) => f.uid === uid);
+    if (!item || !placedFurniture.some((placed) => placed.uid === uid)) return;
+    if (useSimulationStore.getState().looseProducts.some((product) => product.shelfSlot?.shelfUid === uid)) {
+      triggerNotification('Retira primero los productos de este estante.');
+      return;
+    }
+
+    useSimulationStore.setState((state) => ({
+      furnitureInventory: state.furnitureInventory.some((f) => f.uid === uid)
+        ? state.furnitureInventory
+        : [...state.furnitureInventory, { uid: item.uid, catalogId: item.catalogId, color: item.color }],
+      placedFurniture: state.placedFurniture.filter((f) => f.uid !== uid),
+    }));
+    triggerNotification('📦 Mueble removido y guardado en el inventario.');
   };
 
   const handleSpawnFurniture = (item: OwnedFurniture) => {
@@ -507,7 +513,7 @@ export const PhoneUI: React.FC<PhoneUIProps> = ({ embedded = false }) => {
       holdingFurniture: { ...item, model: catalogItem.model },
     } as any);
     close();
-    triggerNotification('📍 Haz clic para colocar el mueble al ras del piso.');
+    triggerNotification(`📍 ${FURNITURE_PLACEMENT_HINT}`);
   };
 
   const handleUpdateFurnitureColor = (uid: string, newColor: string) => {
@@ -613,8 +619,12 @@ export const PhoneUI: React.FC<PhoneUIProps> = ({ embedded = false }) => {
                 );
               })}
               {totalCartCost > 0 && (
-                <button onClick={handleCheckout} style={{ background: '#22c55e', color: '#fff', border: 'none', padding: '8px', borderRadius: '6px', fontSize: '10px', fontWeight: 'bold', cursor: 'pointer', marginTop: '4px', boxShadow: '0 4px 10px rgba(34, 197, 94, 0.3)' }}>
-                  Hacer Pedido ($ {totalCartCost.toLocaleString()})
+                <button disabled={isSubmittingOrder} onMouseDown={(event) => event.preventDefault()} onClick={(event) => {
+                  event.preventDefault();
+                  event.stopPropagation();
+                  handleCheckout();
+                }} style={{ background: isSubmittingOrder ? '#64748b' : '#22c55e', color: '#fff', border: 'none', padding: '8px', borderRadius: '6px', fontSize: '10px', fontWeight: 'bold', cursor: isSubmittingOrder ? 'wait' : 'pointer', marginTop: '4px', boxShadow: '0 4px 10px rgba(34, 197, 94, 0.3)' }}>
+                  {isSubmittingOrder ? 'Procesando pedido…' : `Hacer Pedido ($ ${totalCartCost.toLocaleString()})`}
                 </button>
               )}
             </div>
@@ -622,18 +632,45 @@ export const PhoneUI: React.FC<PhoneUIProps> = ({ embedded = false }) => {
 
           {activeTab === 'muebles' && (
             <div style={{ display: 'flex', flexDirection: 'column', gap: '6px' }}>
+              <div className="glass-card">
+                <div style={{ fontSize: '9.5px', fontWeight: 'bold' }}>🏬 Supermercado completo</div>
+                <div style={{ fontSize: '8.5px', color: '#94a3b8', marginTop: '3px' }}>
+                  Reemplaza el escenario actual · ${FULL_SUPERMARKET_PRICE.toLocaleString()}
+                </div>
+                <button
+                  disabled={hasFullSupermarket}
+                  onClick={handleBuyFullSupermarket}
+                  style={{
+                    width: '100%',
+                    marginTop: '6px',
+                    background: hasFullSupermarket ? '#475569' : '#0284c7',
+                    color: '#fff',
+                    border: 'none',
+                    padding: '5px',
+                    borderRadius: '5px',
+                    fontSize: '9px',
+                    fontWeight: 'bold',
+                    cursor: hasFullSupermarket ? 'default' : 'pointer',
+                  }}
+                >
+                  {hasFullSupermarket ? 'Comprado' : 'Comprar expansión'}
+                </button>
+              </div>
               <div style={{ fontSize: '9px', color: '#94a3b8', fontWeight: 'bold' }}>INVENTARIO DE MUEBLES</div>
-              {furnitureInventory.length === 0 ? (
+              {ownedFurniture.length === 0 ? (
                 <div style={{ fontSize: '9px', color: '#64748b', textAlign: 'center', padding: '10px' }}>No tienes muebles en propiedad.</div>
               ) : (
-                furnitureInventory.map((item) => {
+                ownedFurniture.map((item) => {
                   const catalogData = catalogFurniture.find((c) => c.id === item.catalogId);
                   if (!catalogData) return null;
+                  const isPlaced = placedFurniture.some((placed) => placed.uid === item.uid);
                   return (
                     <div key={item.uid} className="glass-card">
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
+                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '6px' }}>
                         <div style={{ fontSize: '9.5px', fontWeight: 'bold' }}>{catalogData.icon} {catalogData.name}</div>
-                        <button onClick={() => handleSpawnFurniture(item)} style={{ background: '#22c55e', color: '#fff', border: 'none', padding: '3px 8px', borderRadius: '4px', fontSize: '8.5px', fontWeight: 'bold', cursor: 'pointer' }}>Colocar</button>
+                        <span style={{ fontSize: '8px', color: isPlaced ? '#86efac' : '#94a3b8' }}>
+                          {isPlaced ? 'Colocado' : 'En inventario'}
+                        </span>
                       </div>
 
                       {catalogData.canChangeColor && (
@@ -643,9 +680,27 @@ export const PhoneUI: React.FC<PhoneUIProps> = ({ embedded = false }) => {
                         </div>
                       )}
 
-                      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginTop: '6px', borderTop: '1px solid rgba(255,255,255,0.05)', paddingTop: '4px' }}>
-                        <span style={{ fontSize: '8px', color: '#94a3b8' }}>Venta: <b style={{ color: '#facc15' }}>${catalogData.sellPrice.toLocaleString()}</b></span>
-                        <button onClick={() => handleSellFurniture(item.uid)} style={{ background: '#ef4444', color: '#fff', border: 'none', padding: '2px 6px', borderRadius: '3px', fontSize: '8px', cursor: 'pointer' }}>Vender</button>
+                      <div style={{ display: 'flex', gap: '4px', marginTop: '6px', borderTop: '1px solid rgba(255,255,255,0.05)', paddingTop: '5px' }}>
+                        <button
+                          onClick={() => handleSpawnFurniture(item)}
+                          disabled={isPlaced}
+                          style={{ flex: 1, background: isPlaced ? '#475569' : '#22c55e', color: '#fff', border: 'none', padding: '3px 4px', borderRadius: '3px', fontSize: '8px', fontWeight: 'bold', cursor: isPlaced ? 'default' : 'pointer' }}
+                        >
+                          Colocar
+                        </button>
+                        <button
+                          onClick={() => handleRemoveFurniture(item.uid)}
+                          disabled={!isPlaced}
+                          style={{ flex: 1, background: isPlaced ? '#0ea5e9' : '#475569', color: '#fff', border: 'none', padding: '3px 4px', borderRadius: '3px', fontSize: '8px', fontWeight: 'bold', cursor: isPlaced ? 'pointer' : 'default' }}
+                        >
+                          Remover
+                        </button>
+                        <button
+                          onClick={() => handleSellFurniture(item.uid)}
+                          style={{ flex: 1, background: '#ef4444', color: '#fff', border: 'none', padding: '3px 4px', borderRadius: '3px', fontSize: '8px', fontWeight: 'bold', cursor: 'pointer' }}
+                        >
+                          Vender ${catalogData.sellPrice.toLocaleString()}
+                        </button>
                       </div>
                     </div>
                   );
@@ -659,8 +714,8 @@ export const PhoneUI: React.FC<PhoneUIProps> = ({ embedded = false }) => {
                     <div style={{ fontSize: '9.5px', fontWeight: 'bold' }}>{f.icon} {f.name}</div>
                     <div style={{ fontSize: '8.5px', color: '#38bdf8', marginTop: '1px' }}>$ {f.buyPrice.toLocaleString()}</div>
                   </div>
-                  <button onClick={() => handleBuyFurniture(f)} style={{ background: '#38bdf8', color: '#000', border: 'none', padding: '4px 8px', borderRadius: '4px', fontSize: '9px', fontWeight: 'bold', cursor: 'pointer' }}>
-                    Comprar
+                  <button onClick={() => handleBuyFurniture(f)} style={{ background: '#38bdf8', color: '#000', border: 'none', padding: '4px 6px', borderRadius: '4px', fontSize: '8px', fontWeight: 'bold', cursor: 'pointer' }}>
+                    Comprar y colocar
                   </button>
                 </div>
               ))}

@@ -24,7 +24,10 @@ export function calculateGameTime(elapsedSeconds: number) {
 
 export function advanceToNextDay() {
   const elapsedSeconds = performance.now() / 1000 + gameTimeOffsetSeconds;
-  gameTimeOffsetSeconds += GAME_DAY_SECONDS - (elapsedSeconds % GAME_DAY_SECONDS);
+  const nextDayAtSixAm =
+    (Math.floor(elapsedSeconds / GAME_DAY_SECONDS) + 1) * GAME_DAY_SECONDS +
+    GAME_DAY_SECONDS / 4;
+  gameTimeOffsetSeconds += nextDayAtSixAm - elapsedSeconds;
 }
 
 export function useGameTime() {

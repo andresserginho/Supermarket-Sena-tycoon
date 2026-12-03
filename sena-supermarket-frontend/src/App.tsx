@@ -1,4 +1,4 @@
-import { lazy, Suspense, useEffect, useState } from 'react';
+import { lazy, Suspense, useCallback, useEffect, useState } from 'react';
 import { useProgress } from '@react-three/drei';
 import { GameLauncher, type GameUser } from './presentation/components/GameLauncher';
 import { InstructorProgressPanel } from './presentation/components/InstructorProgressPanel';
@@ -18,10 +18,11 @@ export default function App() {
     const user = JSON.parse(saved) as GameUser;
     return user;
   });
-  const [loadingGame, setLoadingGame] = useState(false);
+  const [loadingGame, setLoadingGame] = useState(true);
   const [progressReady, setProgressReady] = useState(false);
   const [minLoadingElapsed, setMinLoadingElapsed] = useState(false);
   const [loadingPercent, setLoadingPercent] = useState(0);
+  const handleGameReady = useCallback(() => setLoadingGame(false), []);
 
   // Verifica cada cierto tiempo si la sala sigue activa; si el instructor la cierra,
   // expulsa al aprendiz al login (guardando su progreso justo antes de salir).
@@ -135,16 +136,17 @@ export default function App() {
       <Suspense fallback={null}>
         <SupermarketScene />
       </Suspense>
-      {loadingGame && currentUser.role !== 'admin' && <GameResourceLoading onReady={() => setLoadingGame(false)} />}
+      {loadingGame && <GameResourceLoading onReady={handleGameReady} />}
     </div>
   );
 }
 
 function GameResourceLoading({ onReady }: { onReady: () => void }) {
-  const { active, item, loaded, total, progress } = useProgress();
+  const { active, errors, item, loaded, total, progress } = useProgress();
 
   useEffect(() => {
-    if (progress >= 100 || (total > 0 && loaded >= total)) {
+    if (errors.length > 0) return;
+    if (!active && total > 0 && loaded >= total) {
       onReady();
       return;
     }
@@ -153,7 +155,11 @@ function GameResourceLoading({ onReady }: { onReady: () => void }) {
       const timeout = window.setTimeout(onReady, 700);
       return () => window.clearTimeout(timeout);
     }
-  }, [active, loaded, progress, total, onReady]);
+  }, [active, errors, loaded, total, onReady]);
+
+  if (errors.length > 0) {
+    return <GameLoadingOverlay mode="error" item={errors[0]} loaded={loaded} total={total} progress={progress} />;
+  }
 
   return <GameLoadingOverlay mode="resources" item={item} loaded={loaded} total={total} progress={progress} />;
 }
@@ -165,13 +171,19 @@ function GameLoadingOverlay({
   total = 0,
   progress = 16,
 }: {
-  mode: 'progress' | 'resources';
+  mode: 'progress' | 'resources' | 'error';
   item?: string;
   loaded?: number;
   total?: number;
   progress?: number;
 }) {
   const percentage = mode === 'progress' ? Math.round(progress) : Math.min(100, Math.max(8, Math.round(progress)));
+  const safeItem =
+    mode === 'error'
+      ? 'No se pudo completar la carga segura del escenario'
+      : item.includes('/api/models/') || item.includes('.glb') || item.includes('.blend')
+        ? 'Preparando los modelos del escenario'
+        : item;
   const steps =
     mode === 'progress'
       ? ['Validando aprendiz', 'Recuperando progreso', 'Preparando partida']
@@ -187,9 +199,9 @@ function GameLoadingOverlay({
         <div className="game-loading-heading">
           <div>
             <span className="game-loading-label">
-              {mode === 'progress' ? 'ENTRANDO AL METAVERSO' : 'CARGANDO TU MUNDO'}
+              {mode === 'progress' ? 'ENTRANDO AL METAVERSO' : mode === 'error' ? 'ERROR DE CARGA' : 'CARGANDO TU MUNDO'}
             </span>
-            <h2>{mode === 'progress' ? 'Recuperando tu partida' : 'Construyendo el supermercado'}</h2>
+            <h2>{mode === 'progress' ? 'Recuperando tu partida' : mode === 'error' ? 'No se pudo cargar un recurso' : 'Construyendo el supermercado'}</h2>
           </div>
           <strong>{percentage}%</strong>
         </div>
@@ -197,7 +209,7 @@ function GameLoadingOverlay({
           <i style={{ width: `${percentage}%` }} />
         </div>
         <div className="game-loading-meta">
-          <span>{mode === 'progress' ? 'Sincronizando tus avances...' : item}</span>
+          <span>{mode === 'progress' ? 'Sincronizando tus avances...' : safeItem}</span>
           <span>{mode === 'resources' && total > 0 ? `${loaded}/${total} recursos` : 'En proceso'}</span>
         </div>
         <div className="game-loading-steps">

@@ -4,7 +4,6 @@ import { useFrame, useThree } from '@react-three/fiber';
 import * as THREE from 'three';
 import { CarModel } from './CarModel';
 import { MODELOS_3D } from '../../application/data/modelosUrls';
-import { vehicleColliders } from '../utils/colliders';
 
 const CAR_MODELS = {
   carro1: MODELOS_3D.carro2021,
@@ -42,8 +41,9 @@ function MovingVehicle({
   const { camera, gl } = useThree();
   const currentSpeed = useRef(speed);
   const lastHitTime = useRef(0);
-  const colliderRef = useRef(new THREE.Box3());
   const modelCheckTimer = useRef(0);
+  const playerPosition = useRef(new THREE.Vector3());
+  const detailedModelRef = useRef(false);
   const [isNearPlayer, setIsNearPlayer] = useState(false);
 
   const setRef = (node: THREE.Group | null) => {
@@ -55,7 +55,7 @@ function MovingVehicle({
     }
   };
 
-  useFrame((state, delta) => {
+  useFrame((_, delta) => {
     if (!ref.current) return;
 
     const myZ = ref.current.position.z;
@@ -89,49 +89,38 @@ function MovingVehicle({
 
     ref.current.position.z += currentSpeed.current * direction * delta;
 
-    ref.current.updateMatrixWorld(true);
-    const carBounds = new THREE.Box3().setFromObject(ref.current);
-    // Mantiene una zona de colision estable aunque el modelo GLB tarde en cargar.
-    if (carBounds.isEmpty()) {
-      carBounds.setFromCenterAndSize(
-        new THREE.Vector3(ref.current.position.x, 0.9, ref.current.position.z),
-        new THREE.Vector3(2.4, 1.8, 4.8),
-      );
-    } else {
-      carBounds.expandByScalar(0.12);
-    }
-    colliderRef.current.copy(carBounds);
-    if (!vehicleColliders.includes(colliderRef.current)) vehicleColliders.push(colliderRef.current);
-
     if (direction === -1 && ref.current.position.z < -80) {
       ref.current.position.z += 150;
     } else if (direction === 1 && ref.current.position.z > 80) {
       ref.current.position.z -= 150;
     }
 
-    if (!isNearPlayer) {
-      modelCheckTimer.current += delta;
-      if (modelCheckTimer.current >= 0.5) {
-        modelCheckTimer.current = 0;
-        const distanceX = camera.position.x - ref.current.position.x;
-        const distanceZ = camera.position.z - ref.current.position.z;
-        if (distanceX * distanceX + distanceZ * distanceZ <= 35 * 35) {
-          setIsNearPlayer(true);
-        }
+    modelCheckTimer.current += delta;
+    if (modelCheckTimer.current >= 0.5) {
+      modelCheckTimer.current = 0;
+      camera.getWorldPosition(playerPosition.current);
+      const distanceX = playerPosition.current.x - ref.current.position.x;
+      const distanceZ = playerPosition.current.z - ref.current.position.z;
+      const distanceSquared = distanceX * distanceX + distanceZ * distanceZ;
+      const shouldLoadModel = detailedModelRef.current
+        ? distanceSquared <= 20 * 20
+        : distanceSquared <= 14 * 14;
+      if (shouldLoadModel !== detailedModelRef.current) {
+        detailedModelRef.current = shouldLoadModel;
+        setIsNearPlayer(shouldLoadModel);
       }
     }
 
-    const playerPosition = new THREE.Vector3();
-    camera.getWorldPosition(playerPosition);
-    const dx = playerPosition.x - ref.current.position.x;
-    const dz = playerPosition.z - ref.current.position.z;
-    const distance = Math.sqrt(dx * dx + dz * dz);
+    camera.getWorldPosition(playerPosition.current);
+    const dx = playerPosition.current.x - ref.current.position.x;
+    const dz = playerPosition.current.z - ref.current.position.z;
+    const distanceSquared = dx * dx + dz * dz;
 
-    if (distance < 2.5) {
-      const now = state.clock.getElapsedTime();
+    if (distanceSquared < 2.5 * 2.5) {
+      const now = performance.now() / 1000;
       if (now - lastHitTime.current > 0.8) {
         lastHitTime.current = now;
-        const pushDirection = playerPosition.x >= ref.current.position.x ? 1 : -1;
+        const pushDirection = playerPosition.current.x >= ref.current.position.x ? 1 : -1;
         const pushDistance = 1.15;
         if (gl.xr.isPresenting && xrOriginRef?.current) {
           xrOriginRef.current.position.x += pushDirection * pushDistance;
@@ -146,20 +135,30 @@ function MovingVehicle({
     }
   });
 
-  React.useEffect(() => () => {
-    const index = vehicleColliders.indexOf(colliderRef.current);
-    if (index >= 0) vehicleColliders.splice(index, 1);
-  }, []);
-
   const rotationY = direction === -1 ? Math.PI : 0;
 
   return (
     <group ref={setRef} position={[laneX, 0, initialZ]} rotation={[0, rotationY, 0]}>
-      {isNearPlayer && (
-        <Suspense fallback={null}>
+      {isNearPlayer ? (
+        <Suspense fallback={<CarProxy />}>
           <CarModel modelPath={modelPath} />
         </Suspense>
-      )}
+      ) : <CarProxy />}
+    </group>
+  );
+}
+
+function CarProxy() {
+  return (
+    <group>
+      <mesh position={[0, 0.55, 0]}>
+        <boxGeometry args={[1.65, 0.9, 3.2]} />
+        <meshStandardMaterial color="#475569" roughness={0.9} />
+      </mesh>
+      <mesh position={[0, 1.05, -0.15]}>
+        <boxGeometry args={[1.35, 0.55, 1.5]} />
+        <meshStandardMaterial color="#94a3b8" roughness={0.8} />
+      </mesh>
     </group>
   );
 }

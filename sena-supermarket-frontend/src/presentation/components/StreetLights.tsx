@@ -21,8 +21,8 @@ const STREET_LIGHTS_CONFIG: Omit<StreetLightProps, 'isNight'>[] = [
 export const StreetLights: React.FC = () => {
   const [isNight, setIsNight] = useState(false);
 
-  useFrame(({ clock }) => {
-    const { cycleProgress } = calculateGameTime(clock.getElapsedTime());
+  useFrame(() => {
+    const { cycleProgress } = calculateGameTime(performance.now() / 1000);
     const normalizedSunY = Math.sin(cycleProgress * Math.PI * 2);
     setIsNight(normalizedSunY <= 0.1);
   });

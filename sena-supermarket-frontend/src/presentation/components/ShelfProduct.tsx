@@ -1,11 +1,15 @@
 // src/presentation/components/ShelfProduct.tsx
 import React, { useMemo, useRef, useState } from 'react';
-import { useGLTFModel } from '../utils/gltfLoader';
+import * as THREE from 'three';
 import type { Product } from '../../domain/entities/Product';
 import { ProductInteractable } from '../../domain/entities/ProductInteractable';
 import { useRegisterInteractable } from '../hooks/useRegisterInteractable';
 import { useSimulationStore } from '../../application/store/useSimulationStore';
-import { MODELOS_3D } from '../../application/data/modelosUrls';
+import { ProductModel } from './ProductModel';
+import {
+  getProductMetaverseSize,
+  getProductModelUrl,
+} from '../../application/data/productModels';
 
 interface ShelfProductProps {
   product: Product;
@@ -13,12 +17,9 @@ interface ShelfProductProps {
 }
 
 export const ShelfProduct: React.FC<ShelfProductProps> = ({ product, position }) => {
-  const meshRef = useRef<any>(null);
+  const meshRef = useRef<THREE.Group>(null);
   const [pickedUp, setPickedUp] = useState(false);
   const addToCart = useSimulationStore((s) => s.addToCart);
-
-  // Cargamos el modelo del estante individual o el producto si aplica
-  const { scene } = useGLTFModel(MODELOS_3D.estanteIndividual);
 
   const interactable = useMemo(
     () =>
@@ -28,14 +29,26 @@ export const ShelfProduct: React.FC<ShelfProductProps> = ({ product, position })
       }),
     [product, addToCart]
   );
+  const productSize = getProductMetaverseSize(`${product.id} ${product.name}`);
 
   useRegisterInteractable(meshRef, interactable, `Recoger ${product.name}`);
 
-  if (pickedUp) return null;
+  if (pickedUp || !getProductModelUrl(`${product.id} ${product.name}`)) return null;
 
   return (
-    <group ref={meshRef} position={position}>
-      <primitive object={scene.clone()} scale={[1, 1, 1]} />
+    <group
+      ref={meshRef}
+      position={position}
+      onClick={(event) => {
+        event.stopPropagation();
+        interactable.interact({});
+      }}
+    >
+      <ProductModel
+        productId={`${product.id} ${product.name}`}
+        height={productSize.height}
+        maxFootprint={productSize.maxFootprint}
+      />
     </group>
   );
 };

@@ -1,129 +1,154 @@
-// src/presentation/components/SupermarketStructure.tsx
 import React, { useEffect, useMemo, useRef } from 'react';
 import * as THREE from 'three';
 import { useGLTFModel } from '../utils/gltfLoader';
-import { addObjectColliders, addShelfCollider, supermarketFloorColliders, shelfColliders, worldColliders } from '../utils/colliders';
-import { MODELOS_3D } from '../../application/data/modelosUrls';
-import { setSupermarketBounds } from '../../application/data/supermarketBounds';
-
-const MODEL_PATHS = {
-  supermarket: MODELOS_3D.supermercado,
-};
-
-const SUPERMARKET_MODEL_POSITION: [number, number, number] = [9, 0.081, 16];
-// Si quieres sumarle 180 grados a la posición actual:
-const SUPERMARKET_MODEL_ROTATION: [number, number, number] = [0, Math.PI / 2, 0];
-const SUPERMARKET_MODEL_SCALE = 0.5;
+import { addMeshColliderFromMesh, meshColliders, supermarketFloorColliders, worldColliders } from '../utils/colliders';
+import {
+  registerSupermarketFloorMesh,
+  setSupermarketBounds,
+  setSupermarketFloorY,
+} from '../../application/data/supermarketBounds';
 
 interface SupermarketStructureProps {
   position: [number, number, number];
+  modelUrl: string;
 }
 
-// Componente inteligente: Renderiza el GLB y crea la colisión física unida a él
-function StructurePart({ 
-  modelUrl, 
-  position = [0, 0, 0], 
-  rotation = [0, 0, 0],
-  scale = 1,
-  isWall = false 
-}: { 
-  modelUrl: string; 
-  position?: [number, number, number]; 
-  rotation?: [number, number, number];
-  scale?: number;
-  isWall?: boolean;
-}) {
+const StructurePart: React.FC<{ modelUrl: string }> = ({ modelUrl }) => {
   const { scene } = useGLTFModel(modelUrl);
   const groupRef = useRef<THREE.Group>(null);
-
   const cloned = useMemo(() => {
     const clone = scene.clone(true);
+    clone.traverse((child) => {
+      if (!(child as THREE.Light).isLight) return;
+      const light = child as THREE.Light;
+      light.intensity = 0;
+      light.visible = false;
+      light.castShadow = false;
+    });
     return clone;
-  }, [scene, position, rotation]);
+  }, [scene]);
 
   useEffect(() => {
-    if (!groupRef.current) return;
     const structureGroup = groupRef.current;
+    if (!structureGroup) return;
+
     structureGroup.updateMatrixWorld(true);
-    const colliders = isWall ? addObjectColliders(structureGroup) : [];
-    const floorColliders: THREE.Box3[] = [];
+    const floorBoxes: THREE.Box3[] = [];
+    const structureMeshes: THREE.Mesh[] = [];
+    const unregisterFloorMeshes: Array<() => void> = [];
 
-    if (modelUrl === MODEL_PATHS.supermarket) {
-      const modelBounds = new THREE.Box3().setFromObject(structureGroup);
-      setSupermarketBounds(
-        modelBounds.min.x + 1.2,
-        modelBounds.max.x - 1.2,
-        modelBounds.min.z + 1.2,
-        modelBounds.max.z - 1.2,
+    structureGroup.traverse((child) => {
+      if (!(child as THREE.Mesh).isMesh) return;
+
+      const mesh = child as THREE.Mesh;
+      mesh.frustumCulled = true;
+      mesh.castShadow = false;
+      mesh.receiveShadow = false;
+      const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+      if (!mesh.geometry.boundingBox) mesh.geometry.computeBoundingBox();
+      const worldBounds = new THREE.Box3().setFromObject(mesh);
+      const worldSize = worldBounds.getSize(new THREE.Vector3());
+      if (
+        worldSize.y <= 0.025 &&
+        worldSize.x * worldSize.z > 12 &&
+        worldBounds.max.y < 0.25
+      ) {
+        worldBounds.min.y = worldBounds.max.y - 0.04;
+        floorBoxes.push(worldBounds);
+        supermarketFloorColliders.push(worldBounds);
+        worldColliders.push(worldBounds);
+        mesh.userData.supermarketFloor = true;
+        materials.forEach((material) => {
+          material.side = THREE.DoubleSide;
+          if (
+            material.name.trim().toLowerCase() === 'piso' &&
+            material instanceof THREE.MeshStandardMaterial
+          ) {
+            material.normalMap = null;
+            material.metalness = 0;
+          }
+          material.needsUpdate = true;
+        });
+        unregisterFloorMeshes.push(registerSupermarketFloorMesh(mesh));
+      }
+
+      const materialNames = materials.map((material) => material.name.toLowerCase()).join(' ');
+      const objectNames: string[] = [];
+      let ancestor: THREE.Object3D | null = child;
+      while (ancestor) {
+        objectNames.push(ancestor.name.toLowerCase());
+        ancestor = ancestor.parent;
+      }
+      const nodeName = `${objectNames.join(' ')} ${materialNames}`.toLowerCase();
+      const isGlass = materials.some((material) =>
+        material.transparent ||
+        material.name.toLowerCase().includes('glass') ||
+        ((material as THREE.MeshPhysicalMaterial).transmission ?? 0) > 0.5,
       );
+      if (!isGlass && !/door|puerta|entrada|plant|planta|letrero|logo|sena/.test(nodeName)) {
+        structureMeshes.push(addMeshColliderFromMesh(mesh));
+      }
+    });
 
-      structureGroup.traverse((child) => {
-        if (!(child as THREE.Mesh).isMesh) return;
-        const nodeName = child.name.toLowerCase();
-        if (nodeName.includes('shelf') || nodeName.includes('estante') || nodeName.includes('estanter')) {
-          addShelfCollider(child);
-        }
-        const box = new THREE.Box3().setFromObject(child);
-        if (box.isEmpty() || box.max.y > 1.5) return;
-        const floorBox = box.clone();
-        floorBox.min.y = floorBox.max.y - 0.06;
-        floorColliders.push(floorBox);
-        supermarketFloorColliders.push(floorBox);
-        worldColliders.push(floorBox);
-      });
+    if (floorBoxes.length > 0) {
+      const floorBounds = floorBoxes.reduce((bounds, box) => bounds.union(box), floorBoxes[0].clone());
+      setSupermarketBounds(
+        floorBounds.min.x + 0.3,
+        floorBounds.max.x - 0.3,
+        floorBounds.min.z + 0.3,
+        floorBounds.max.z - 0.3,
+      );
+      setSupermarketFloorY(floorBounds.max.y);
+    } else {
+      console.error(`No se encontró una malla de piso transitable en ${modelUrl}.`);
     }
 
     return () => {
-      colliders.forEach((collider) => {
-        const index = worldColliders.indexOf(collider);
-        if (index >= 0) worldColliders.splice(index, 1);
-      });
-      floorColliders.forEach((collider) => {
-        const worldIndex = worldColliders.indexOf(collider);
+      floorBoxes.forEach((box) => {
+        const worldIndex = worldColliders.indexOf(box);
         if (worldIndex >= 0) worldColliders.splice(worldIndex, 1);
-        const floorIndex = supermarketFloorColliders.indexOf(collider);
+        const floorIndex = supermarketFloorColliders.indexOf(box);
         if (floorIndex >= 0) supermarketFloorColliders.splice(floorIndex, 1);
       });
-      structureGroup.traverse((child) => {
-        const nodeName = child.name.toLowerCase();
-        if (nodeName.includes('shelf') || nodeName.includes('estante') || nodeName.includes('estanter')) {
-          const shelfBox = shelfColliders.find((candidate) => candidate.equals(new THREE.Box3().setFromObject(child)));
-          if (shelfBox) shelfColliders.splice(shelfColliders.indexOf(shelfBox), 1);
-        }
+      unregisterFloorMeshes.forEach((unregister) => unregister());
+      structureMeshes.forEach((mesh) => {
+        const meshIndex = meshColliders.indexOf(mesh);
+        if (meshIndex >= 0) meshColliders.splice(meshIndex, 1);
+        const materials = Array.isArray(mesh.material) ? mesh.material : [mesh.material];
+        materials.forEach((material) => material.dispose());
       });
     };
-  }, [isWall, modelUrl, cloned]);
+  }, [cloned, modelUrl]);
 
   return (
-    <group ref={groupRef} position={position} rotation={rotation} scale={scale}>
+    <group ref={groupRef}>
       <primitive object={cloned} />
     </group>
   );
-}
+};
 
-export const SupermarketStructure: React.FC<SupermarketStructureProps> = ({ position }) => {
+export const SupermarketStructure: React.FC<SupermarketStructureProps> = ({ position, modelUrl }) => (
+  <group position={position}>
+    <StructurePart modelUrl={modelUrl} key={modelUrl} />
+    <InteriorLights />
+  </group>
+);
+
+const InteriorLights: React.FC = () => {
   return (
-    <group position={position}>
-      <StructurePart
-        modelUrl={MODEL_PATHS.supermarket}
-        position={SUPERMARKET_MODEL_POSITION}
-        rotation={SUPERMARKET_MODEL_ROTATION}
-        scale={SUPERMARKET_MODEL_SCALE}
-      />
-
-      <pointLight position={[9, 4, 16]} intensity={18} distance={14} color="#fff4d6" />
-      <pointLight position={[9, 3, 10]} intensity={12} distance={10} color="#dcecff" />
-      <pointLight position={[9, 3, 22]} intensity={12} distance={10} color="#dcecff" />
-      <ambientLight intensity={0.7} color="#fff4dc" />
-      <pointLight position={[5, 4, 4]} intensity={9} distance={9} color="#fff1cf" />
-      <pointLight position={[13, 4, 4]} intensity={9} distance={9} color="#fff1cf" />
-      <pointLight position={[5, 4, 12]} intensity={9} distance={9} color="#fff1cf" />
-      <pointLight position={[13, 4, 12]} intensity={9} distance={9} color="#fff1cf" />
-      <pointLight position={[5, 4, 20]} intensity={9} distance={9} color="#fff1cf" />
-      <pointLight position={[13, 4, 20]} intensity={9} distance={9} color="#fff1cf" />
-      <pointLight position={[5, 4, 28]} intensity={9} distance={9} color="#fff1cf" />
-      <pointLight position={[13, 4, 28]} intensity={9} distance={9} color="#fff1cf" />
-
-    </group>
+    <>
+      {[-4, 0, 4].flatMap((x) =>
+        [-2.7, 2.7].map((z) => (
+          <pointLight
+            key={`${x}-${z}`}
+            position={[x, 4.7, z]}
+            color="#ffffff"
+            intensity={1}
+            distance={9}
+            decay={2}
+          />
+        )),
+      )}
+    </>
   );
 };

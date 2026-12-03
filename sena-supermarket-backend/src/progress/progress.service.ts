@@ -12,6 +12,47 @@ import { GameRoom } from '../entities/game-room.entity';
 import { ApprenticeProduct } from '../entities/apprentice-product.entity';
 import { DEFAULT_HEALTH_RECOVERY_COST } from '../config/game-defaults';
 
+const PRODUCTS_WITH_GLTF_MODELS = new Set([
+  'prod_leche',
+  'prod_arroz',
+  'prod_agua',
+  'prod_arroz_grano',
+  'prod_arveja',
+  'prod_atun',
+  'prod_avena',
+  'prod_frijol',
+  'prod_frijol_enlatado',
+  'prod_fruta_enlata',
+  'prod_garbanzo',
+  'prod_granada_madura',
+  'prod_granada_verde',
+  'prod_jabon_polvo_1',
+  'prod_jabon_polvo_2',
+  'prod_jabon_polvo_3',
+  'prod_lentejas',
+  'prod_mandarina_madura',
+  'prod_mandarina_verde',
+  'prod_mango_maduro',
+  'prod_mango_verde',
+  'prod_naranja_madura',
+  'prod_naranja_verde',
+  'prod_platano_maduro',
+  'prod_platano_verde',
+  'prod_salchichas_lata',
+  'prod_sardinas',
+  'prod_uvas_maduras',
+  'prod_uvas_verdes',
+  'prod_gaseosa_1',
+  'prod_gaseosa_2',
+  'prod_gaseosa_3',
+]);
+
+function hasGLTFModel(productId: string | undefined) {
+  return Boolean(
+    productId && PRODUCTS_WITH_GLTF_MODELS.has(productId.trim().toLowerCase()),
+  );
+}
+
 @Injectable()
 export class ProgressService {
   constructor(
@@ -67,37 +108,91 @@ export class ProgressService {
   }
 
   async getWarehouse(apprenticeId: string) {
-    let warehouse = await this.warehouses.findOne({ where: { apprenticeId }, relations: { inventory: true, boxes: true } });
-    if (!warehouse) warehouse = await this.warehouses.save({ apprenticeId, inventory: [], boxes: [] });
+    let warehouse = await this.warehouses.findOne({
+      where: { apprenticeId },
+      relations: { inventory: true, boxes: true },
+    });
+    if (!warehouse)
+      warehouse = await this.warehouses.save({
+        apprenticeId,
+        inventory: [],
+        boxes: [],
+      });
+    warehouse.inventory = warehouse.inventory.filter((item) =>
+      hasGLTFModel(item.productId),
+    );
+    warehouse.boxes = warehouse.boxes.filter((item) =>
+      hasGLTFModel(item.productId),
+    );
     return warehouse;
   }
 
-  async updateWarehouse(apprenticeId: string, items: Array<Partial<Pick<WarehouseInventory, 'productId' | 'productName' | 'quantity' | 'unitPrice'>>>) {
+  async updateWarehouse(
+    apprenticeId: string,
+    items: Array<
+      Partial<
+        Pick<
+          WarehouseInventory,
+          'productId' | 'productName' | 'quantity' | 'unitPrice'
+        >
+      >
+    >,
+  ) {
     const warehouse = await this.getWarehouse(apprenticeId);
     await this.inventory.delete({ warehouseId: warehouse.id });
-    const validItems = items.filter((item) => item.productId && item.productName && Number(item.quantity) >= 0).map((item) => ({
-      warehouseId: warehouse.id,
-      productId: item.productId!,
-      productName: item.productName!,
-      quantity: Number(item.quantity),
-      unitPrice: Number(item.unitPrice) || 0,
-    }));
+    const validItems = items
+      .filter(
+        (item) =>
+          hasGLTFModel(item.productId) &&
+          item.productName &&
+          Number(item.quantity) >= 0,
+      )
+      .map((item) => ({
+        warehouseId: warehouse.id,
+        productId: item.productId!,
+        productName: item.productName!,
+        quantity: Number(item.quantity),
+        unitPrice: Number(item.unitPrice) || 0,
+      }));
     if (validItems.length) await this.inventory.save(validItems);
     return this.getWarehouse(apprenticeId);
   }
 
-  async updateBoxes(apprenticeId: string, items: Array<Partial<Pick<WarehouseBox, 'productId' | 'productName' | 'unitsPerBox' | 'boxesAvailable' | 'boxCost' | 'unitSalePrice'>>>) {
+  async updateBoxes(
+    apprenticeId: string,
+    items: Array<
+      Partial<
+        Pick<
+          WarehouseBox,
+          | 'productId'
+          | 'productName'
+          | 'unitsPerBox'
+          | 'boxesAvailable'
+          | 'boxCost'
+          | 'unitSalePrice'
+        >
+      >
+    >,
+  ) {
     const warehouse = await this.getWarehouse(apprenticeId);
     await this.boxes.delete({ warehouseId: warehouse.id });
-    const validBoxes = items.filter((item) => item.productId && item.productName && Number(item.unitsPerBox) > 0 && Number(item.boxesAvailable) >= 0).map((item) => ({
-      warehouseId: warehouse.id,
-      productId: item.productId!,
-      productName: item.productName!,
-      unitsPerBox: Number(item.unitsPerBox),
-      boxesAvailable: Number(item.boxesAvailable),
-      boxCost: Number(item.boxCost) || 0,
-      unitSalePrice: Number(item.unitSalePrice) || 0,
-    }));
+    const validBoxes = items
+      .filter(
+        (item) =>
+          hasGLTFModel(item.productId) &&
+          item.productName &&
+          Number(item.unitsPerBox) > 0 &&
+          Number(item.boxesAvailable) >= 0,
+      )
+      .map((item) => ({
+        warehouseId: warehouse.id,
+        productId: item.productId!,
+        productName: item.productName!,
+        unitsPerBox: Number(item.unitsPerBox),
+        boxesAvailable: Number(item.boxesAvailable),
+        boxCost: Number(item.boxCost) || 0,
+        unitSalePrice: Number(item.unitSalePrice) || 0,
+      }));
     if (validBoxes.length) await this.boxes.save(validBoxes);
     return this.getWarehouse(apprenticeId);
   }
@@ -116,12 +211,31 @@ export class ProgressService {
   }
 
   getProducts(apprenticeId: string) {
-    return this.products.find({ where: { apprenticeId }, order: { name: 'ASC' } });
+    return this.products
+      .find({ where: { apprenticeId }, order: { name: 'ASC' } })
+      .then((items) => items.filter((item) => hasGLTFModel(item.productId)));
   }
 
-  async updateProducts(apprenticeId: string, items: Array<Partial<Pick<ApprenticeProduct, 'productId' | 'name' | 'salePrice'>>>) {
+  async updateProducts(
+    apprenticeId: string,
+    items: Array<
+      Partial<Pick<ApprenticeProduct, 'productId' | 'name' | 'salePrice'>>
+    >,
+  ) {
     await this.products.delete({ apprenticeId });
-    const validProducts = items.filter((item) => item.productId && item.name && Number(item.salePrice) >= 0).map((item) => ({ apprenticeId, productId: item.productId!, name: item.name!, salePrice: Number(item.salePrice) }));
+    const validProducts = items
+      .filter(
+        (item) =>
+          hasGLTFModel(item.productId) &&
+          item.name &&
+          Number(item.salePrice) >= 0,
+      )
+      .map((item) => ({
+        apprenticeId,
+        productId: item.productId!,
+        name: item.name!,
+        salePrice: Number(item.salePrice),
+      }));
     if (validProducts.length) await this.products.save(validProducts);
     return this.getProducts(apprenticeId);
   }
