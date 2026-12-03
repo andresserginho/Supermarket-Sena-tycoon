@@ -1,7 +1,6 @@
 // src/presentation/components/CarTraffic.tsx
-import React, { useRef, useMemo, Suspense } from 'react';
+import React, { useRef, useMemo, Suspense, useState } from 'react';
 import { useFrame, useThree } from '@react-three/fiber';
-import { useGLTF } from '@react-three/drei';
 import * as THREE from 'three';
 import { CarModel } from './CarModel';
 import { MODELOS_3D } from '../../application/data/modelosUrls';
@@ -11,8 +10,6 @@ const CAR_MODELS = {
   carro2: MODELOS_3D.carro2023,
   carro3: MODELOS_3D.carro2025,
 };
-
-Object.values(CAR_MODELS).forEach((path) => useGLTF.preload(path));
 
 interface VehicleData {
   id: number;
@@ -26,6 +23,7 @@ interface VehicleData {
 interface MovingVehicleProps extends VehicleData {
   allVehiclesRef: React.MutableRefObject<Map<number, THREE.Group>>;
   onPlayerHit?: (damage: number) => void;
+  xrOriginRef?: React.RefObject<THREE.Group | null>;
 }
 
 function MovingVehicle({
@@ -37,11 +35,16 @@ function MovingVehicle({
   modelPath,
   allVehiclesRef,
   onPlayerHit,
+  xrOriginRef,
 }: MovingVehicleProps) {
   const ref = useRef<THREE.Group>(null!);
-  const { camera } = useThree();
+  const { camera, gl } = useThree();
   const currentSpeed = useRef(speed);
   const lastHitTime = useRef(0);
+  const modelCheckTimer = useRef(0);
+  const playerPosition = useRef(new THREE.Vector3());
+  const detailedModelRef = useRef(false);
+  const [isNearPlayer, setIsNearPlayer] = useState(false);
 
   const setRef = (node: THREE.Group | null) => {
     ref.current = node!;
@@ -52,7 +55,7 @@ function MovingVehicle({
     }
   };
 
-  useFrame((state, delta) => {
+  useFrame((_, delta) => {
     if (!ref.current) return;
 
     const myZ = ref.current.position.z;
@@ -92,16 +95,38 @@ function MovingVehicle({
       ref.current.position.z -= 150;
     }
 
-    const dx = camera.position.x - ref.current.position.x;
-    const dz = camera.position.z - ref.current.position.z;
-    const distance = Math.sqrt(dx * dx + dz * dz);
+    modelCheckTimer.current += delta;
+    if (modelCheckTimer.current >= 0.5) {
+      modelCheckTimer.current = 0;
+      camera.getWorldPosition(playerPosition.current);
+      const distanceX = playerPosition.current.x - ref.current.position.x;
+      const distanceZ = playerPosition.current.z - ref.current.position.z;
+      const distanceSquared = distanceX * distanceX + distanceZ * distanceZ;
+      const shouldLoadModel = detailedModelRef.current
+        ? distanceSquared <= 20 * 20
+        : distanceSquared <= 14 * 14;
+      if (shouldLoadModel !== detailedModelRef.current) {
+        detailedModelRef.current = shouldLoadModel;
+        setIsNearPlayer(shouldLoadModel);
+      }
+    }
 
-    if (distance < 2.5) {
-      const now = state.clock.getElapsedTime();
+    camera.getWorldPosition(playerPosition.current);
+    const dx = playerPosition.current.x - ref.current.position.x;
+    const dz = playerPosition.current.z - ref.current.position.z;
+    const distanceSquared = dx * dx + dz * dz;
+
+    if (distanceSquared < 2.5 * 2.5) {
+      const now = performance.now() / 1000;
       if (now - lastHitTime.current > 0.8) {
         lastHitTime.current = now;
-        const pushSide = camera.position.x >= 0 ? 4.5 : -4.5;
-        camera.position.x = pushSide;
+        const pushDirection = playerPosition.current.x >= ref.current.position.x ? 1 : -1;
+        const pushDistance = 1.15;
+        if (gl.xr.isPresenting && xrOriginRef?.current) {
+          xrOriginRef.current.position.x += pushDirection * pushDistance;
+        } else {
+          camera.position.x += pushDirection * pushDistance;
+        }
 
         if (onPlayerHit) {
           onPlayerHit(35);
@@ -114,18 +139,36 @@ function MovingVehicle({
 
   return (
     <group ref={setRef} position={[laneX, 0, initialZ]} rotation={[0, rotationY, 0]}>
-      <Suspense fallback={null}>
-        <CarModel modelPath={modelPath} />
-      </Suspense>
+      {isNearPlayer ? (
+        <Suspense fallback={<CarProxy />}>
+          <CarModel modelPath={modelPath} />
+        </Suspense>
+      ) : <CarProxy />}
+    </group>
+  );
+}
+
+function CarProxy() {
+  return (
+    <group>
+      <mesh position={[0, 0.55, 0]}>
+        <boxGeometry args={[1.65, 0.9, 3.2]} />
+        <meshStandardMaterial color="#475569" roughness={0.9} />
+      </mesh>
+      <mesh position={[0, 1.05, -0.15]}>
+        <boxGeometry args={[1.35, 0.55, 1.5]} />
+        <meshStandardMaterial color="#94a3b8" roughness={0.8} />
+      </mesh>
     </group>
   );
 }
 
 interface CarTrafficProps {
   onPlayerHit?: (damage: number) => void;
+  xrOriginRef?: React.RefObject<THREE.Group | null>;
 }
 
-export const CarTraffic: React.FC<CarTrafficProps> = ({ onPlayerHit }) => {
+export const CarTraffic: React.FC<CarTrafficProps> = ({ onPlayerHit, xrOriginRef }) => {
   const allVehiclesRef = useRef<Map<number, THREE.Group>>(new Map());
   const SPEED = 14;
 
@@ -146,6 +189,7 @@ export const CarTraffic: React.FC<CarTrafficProps> = ({ onPlayerHit }) => {
           {...v}
           allVehiclesRef={allVehiclesRef}
           onPlayerHit={onPlayerHit}
+          xrOriginRef={xrOriginRef}
         />
       ))}
     </group>

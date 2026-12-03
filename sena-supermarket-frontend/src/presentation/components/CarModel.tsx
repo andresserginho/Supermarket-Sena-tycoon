@@ -1,9 +1,7 @@
-import React, { useMemo, Component, type ReactNode } from 'react';
-import { useGLTF } from '@react-three/drei';
+import React, { useEffect, useMemo, useRef, Component, type ReactNode } from 'react';
 import * as THREE from 'three';
-
-// Soporte para archivos .glb comprimidos con Draco desde Blender
-useGLTF.setDecoderPath('https://www.gstatic.com/draco/v1/decoders/');
+import { useGLTFModel } from '../utils/gltfLoader';
+import { registerObjectMeshColliders, removeObjectMeshColliders } from '../utils/colliders';
 
 interface CarModelProps {
   modelPath: string;
@@ -12,7 +10,8 @@ interface CarModelProps {
 }
 
 function GLTFVehicle({ modelPath, targetLength = 4.2, rotationOffset = 0 }: CarModelProps) {
-  const { scene } = useGLTF(modelPath);
+  const { scene } = useGLTFModel(modelPath);
+  const modelRootRef = useRef<THREE.Group>(null);
 
   const centeredAndScaledScene = useMemo(() => {
     if (!scene) return null;
@@ -42,10 +41,16 @@ function GLTFVehicle({ modelPath, targetLength = 4.2, rotationOffset = 0 }: CarM
     return wrapper;
   }, [scene, targetLength]);
 
+  useEffect(() => {
+    if (!centeredAndScaledScene || !modelRootRef.current) return;
+    const colliders = registerObjectMeshColliders(modelRootRef.current);
+    return () => removeObjectMeshColliders(colliders);
+  }, [centeredAndScaledScene]);
+
   if (!centeredAndScaledScene) return null;
 
   return (
-    <group rotation={[0, rotationOffset, 0]}>
+    <group ref={modelRootRef} rotation={[0, rotationOffset, 0]}>
       <primitive object={centeredAndScaledScene} />
     </group>
   );

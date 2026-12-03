@@ -136,6 +136,41 @@ CREATE TABLE IF NOT EXISTS productos_aprendices (
 CREATE INDEX IF NOT EXISTS idx_productos_aprendiz
 	ON productos_aprendices(id_aprendiz);
 
+-- Retener únicamente productos respaldados por un modelo GLB del juego.
+DELETE FROM inventario_bodegas
+	WHERE id_producto NOT IN (
+		'prod_leche', 'prod_arroz', 'prod_agua', 'prod_arroz_grano', 'prod_arveja',
+		'prod_atun', 'prod_avena', 'prod_frijol', 'prod_frijol_enlatado', 'prod_fruta_enlata',
+		'prod_garbanzo', 'prod_granada_madura', 'prod_granada_verde', 'prod_jabon_polvo_1',
+		'prod_jabon_polvo_2', 'prod_jabon_polvo_3', 'prod_lentejas', 'prod_mandarina_madura',
+		'prod_mandarina_verde', 'prod_mango_maduro', 'prod_mango_verde', 'prod_naranja_madura',
+		'prod_naranja_verde', 'prod_platano_maduro', 'prod_platano_verde', 'prod_salchichas_lata',
+		'prod_sardinas', 'prod_uvas_maduras', 'prod_uvas_verdes', 'prod_gaseosa_1',
+		'prod_gaseosa_2', 'prod_gaseosa_3'
+	);
+DELETE FROM cajas_bodega
+	WHERE id_producto NOT IN (
+		'prod_leche', 'prod_arroz', 'prod_agua', 'prod_arroz_grano', 'prod_arveja',
+		'prod_atun', 'prod_avena', 'prod_frijol', 'prod_frijol_enlatado', 'prod_fruta_enlata',
+		'prod_garbanzo', 'prod_granada_madura', 'prod_granada_verde', 'prod_jabon_polvo_1',
+		'prod_jabon_polvo_2', 'prod_jabon_polvo_3', 'prod_lentejas', 'prod_mandarina_madura',
+		'prod_mandarina_verde', 'prod_mango_maduro', 'prod_mango_verde', 'prod_naranja_madura',
+		'prod_naranja_verde', 'prod_platano_maduro', 'prod_platano_verde', 'prod_salchichas_lata',
+		'prod_sardinas', 'prod_uvas_maduras', 'prod_uvas_verdes', 'prod_gaseosa_1',
+		'prod_gaseosa_2', 'prod_gaseosa_3'
+	);
+DELETE FROM productos_aprendices
+	WHERE id_producto NOT IN (
+		'prod_leche', 'prod_arroz', 'prod_agua', 'prod_arroz_grano', 'prod_arveja',
+		'prod_atun', 'prod_avena', 'prod_frijol', 'prod_frijol_enlatado', 'prod_fruta_enlata',
+		'prod_garbanzo', 'prod_granada_madura', 'prod_granada_verde', 'prod_jabon_polvo_1',
+		'prod_jabon_polvo_2', 'prod_jabon_polvo_3', 'prod_lentejas', 'prod_mandarina_madura',
+		'prod_mandarina_verde', 'prod_mango_maduro', 'prod_mango_verde', 'prod_naranja_madura',
+		'prod_naranja_verde', 'prod_platano_maduro', 'prod_platano_verde', 'prod_salchichas_lata',
+		'prod_sardinas', 'prod_uvas_maduras', 'prod_uvas_verdes', 'prod_gaseosa_1',
+		'prod_gaseosa_2', 'prod_gaseosa_3'
+	);
+
 -- =========================================================
 -- SESIONES DE APRENDIZ
 -- =========================================================
